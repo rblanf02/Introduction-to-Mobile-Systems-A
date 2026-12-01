@@ -119,7 +119,9 @@ fun SteppyApp(viewModel: SteppyViewModel,
                         onSendTestReminder = reminders.onSendTestReminder,
                         onResetAllData = viewModel::resetAllData,
                         onBackupToFile = backupFiles.saveBackup,
-                        onRestoreFromFile = backupFiles.pickRestoreFile
+                        onRestoreFromFile = backupFiles.pickRestoreFile,
+                        onExportSessionQr = { viewModel.createSessionQrPayload() },
+                        onSessionQrScanned = { raw -> viewModel.onQrScanned(raw) }
                     )
                 }
             }

@@ -1,5 +1,6 @@
 package com.steppy.app.ui.screens
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -21,18 +22,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.steppy.app.data.backup.Backup
+import com.steppy.app.platform.backup.QrCodeGenerator
+import com.steppy.app.platform.backup.QrScannerDialog
 import com.steppy.app.ui.Mascot
 import com.steppy.app.ui.SteppyUiState
-import com.steppy.app.ui.withProgress
-import com.steppy.app.ui.withSettings
 import com.steppy.app.ui.components.GoalEditDialog
 import com.steppy.app.ui.components.SteppyTopHeader
 import com.steppy.app.ui.theme.*
+import com.steppy.app.ui.withProgress
+import com.steppy.app.ui.withSettings
 import java.text.NumberFormat
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
 
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun ProfileScreen(
     uiState: SteppyUiState,
@@ -46,19 +50,66 @@ fun ProfileScreen(
     /** Demo only: shows tonight's reminder now. Null hides the button. */
     onSendTestReminder: (() -> Unit)? = null,
     onBackupToFile: () -> Unit = {},
-    onRestoreFromFile: () -> Unit = {}
+    onRestoreFromFile: () -> Unit = {},
+    onExportSessionQr: () -> String = { "" },
+    onSessionQrScanned: (String) -> Unit = {}
 ) {
     var showGoalDialog by remember { mutableStateOf(false) }
     var showEditProfileDialog by remember { mutableStateOf(false) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
     var showHelpDialog by remember { mutableStateOf(false) }
     val formatter = remember { NumberFormat.getIntegerInstance(Locale.getDefault()) }
+    var qrPayloadToShow by remember { mutableStateOf<String?>(null) }
+    var showQrScannerDialog by remember { mutableStateOf(false) }
 
     if (showGoalDialog) {
         GoalEditDialog(
             currentGoal = uiState.dailyGoal,
             onDismiss = { showGoalDialog = false },
             onSaveGoal = onUpdateGoal
+        )
+    }
+
+    qrPayloadToShow?.takeIf { it.isNotBlank() }?.let { payload ->
+        val qrBitmap = remember(payload) { QrCodeGenerator.generate(payload, sizePx = 512) }
+        AlertDialog(
+            onDismissRequest = { qrPayloadToShow = null },
+            title = { Text("Transfer session via QR", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Image(
+                        bitmap = qrBitmap,
+                        contentDescription = "Session transfer QR code for ${uiState.username}",
+                        modifier = Modifier.size(220.dp)
+                    )
+                    Text(
+                        text = "Scan this QR code on another device with Steppy to continue your progress offline (${payload.length} bytes).",
+                        fontSize = 13.sp,
+                        color = SteppyTextGray
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { qrPayloadToShow = null },
+                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                ) {
+                    Text("Close")
+                }
+            }
+        )
+    }
+
+    if (showQrScannerDialog) {
+        QrScannerDialog(
+            onQrDetected = { raw ->
+                showQrScannerDialog = false
+                onSessionQrScanned(raw)
+            },
+            onDismiss = { showQrScannerDialog = false }
         )
     }
 
@@ -258,14 +309,14 @@ fun ProfileScreen(
                 HorizontalDivider(color = SteppyDivider)
 
                 SettingsRow(
-                    title = "Backup to file",
-                    onClick = onBackupToFile
+                    title = "Show session QR",
+                    onClick = { qrPayloadToShow = onExportSessionQr() }
                 )
                 HorizontalDivider(color = SteppyDivider)
 
                 SettingsRow(
-                    title = "Restore from file",
-                    onClick = onRestoreFromFile
+                    title = "Scan session QR",
+                    onClick = { showQrScannerDialog = true }
                 )
                 HorizontalDivider(color = SteppyDivider)
 
@@ -398,7 +449,8 @@ private fun EditProfileDialog(
         }
     )
 }
-/** Asks before a backup replaces the current data (PROJECT_PLAN §5: imports always ask first). */
+
+/** Asks before imported session data replaces the current progress. */
 @Composable
 fun RestoreConfirmDialog(
     backup: Backup,
@@ -418,10 +470,10 @@ fun RestoreConfirmDialog(
         title = { Text("Replace your current progress?", fontWeight = FontWeight.Bold) },
         text = {
             Text(
-                "Backup from ${backup.createdOn.format(dateFormatter)}: " +
-                    "${formatter.format(days)} ${if (days == 1) "day" else "days"} of history, " +
-                    "a ${formatter.format(streak)}-day streak and ${formatter.format(restored.totalXP)} XP.\n\n" +
-                    "Your current steps, streak, XP, challenges and settings will be replaced. This can't be undone."
+                "Session from ${backup.createdOn.format(dateFormatter)}: " +
+                        "${formatter.format(days)} ${if (days == 1) "day" else "days"} of activity, " +
+                        "a ${formatter.format(streak)}-day streak and ${formatter.format(restored.totalXP)} XP.\n\n" +
+                        "Your current steps, streak, XP, challenges and settings will be replaced. This can't be undone."
             )
         },
         confirmButton = {

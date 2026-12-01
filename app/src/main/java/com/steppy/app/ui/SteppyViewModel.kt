@@ -32,6 +32,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.LocalDate
 import java.time.LocalTime
+import com.steppy.app.data.backup.SessionQrCodec
 
 class SteppyViewModel(
     private val repository: SteppyRepository,
@@ -453,6 +454,31 @@ class SteppyViewModel(
             return
         }
         when (val result = BackupCodec.decode(text)) {
+            is BackupReadResult.Invalid -> showMessage("${result.reason} Nothing was changed.")
+            is BackupReadResult.Valid -> _pendingRestore.value = result.backup
+        }
+    }
+
+    fun createSessionQrPayload(): String {
+        val state = _uiState.value
+        return SessionQrCodec.encode(
+            today = today(),
+            settings = state.settings(),
+            progress = state.progressSnapshot(),
+            totalActiveDays = maxOf(
+                state.totalActiveDays,
+                state.weeklyActiveDays,
+                if (state.todaySteps > 0) 1 else 0
+            )
+        )
+    }
+
+    fun onQrScanned(rawText: String?) {
+        if (rawText.isNullOrBlank()) {
+            showMessage("No QR code found. Nothing was changed.")
+            return
+        }
+        when (val result = SessionQrCodec.decode(rawText)) {
             is BackupReadResult.Invalid -> showMessage("${result.reason} Nothing was changed.")
             is BackupReadResult.Valid -> _pendingRestore.value = result.backup
         }
