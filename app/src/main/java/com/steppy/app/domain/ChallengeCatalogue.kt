@@ -2,6 +2,7 @@ package com.steppy.app.domain
 
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.util.Locale
 
 /** What a challenge counts. Every challenge is step-based or streak-based (PROJECT_PLAN §5). */
 enum class ChallengeMetric(val unit: String) {
@@ -18,20 +19,36 @@ enum class ChallengeMetric(val unit: String) {
 }
 
 /**
- * A challenge as it is offered: fixed text, target and reward.
- * It holds no user progress; that lives in the UI state and in Room (`UserChallenge`).
+ * A challenge as it is offered. Its target and XP are not fixed: [ChallengeTargets] works them out
+ * from the user's daily goal, activity level and tier (PROJECT_PLAN §5 "Adaptive challenges").
+ * It holds no user progress; that lives in the UI state and in the saved progress.
  *
  * @param id stable id, saved with the user's challenges. Never change or reuse one.
+ * @param descriptionTemplate the description, with `{target}` where the formatted target goes
+ * @param baseXpReward XP for tier 1
+ * @param goalMultiplier tier-1 target as a multiple of the daily goal (step metrics only)
+ * @param minTarget the smallest tier-1 target (step metrics only)
+ * @param maxGoalMultiple the largest target at any tier, as a multiple of the daily goal (step metrics only)
+ * @param legacyTarget the fixed target used before adaptive challenges, for challenges activated then
+ * @param legacyXpReward the fixed XP used before adaptive challenges
  */
 data class ChallengeDefinition(
     val id: String,
     val title: String,
-    val description: String,
-    val xpReward: Int,
-    val target: Int,
-    val metric: ChallengeMetric
+    val descriptionTemplate: String,
+    val metric: ChallengeMetric,
+    val baseXpReward: Int,
+    val goalMultiplier: Double = 0.0,
+    val minTarget: Int = 0,
+    val maxGoalMultiple: Double = 0.0,
+    val legacyTarget: Int,
+    val legacyXpReward: Int
 ) {
     val unit: String get() = metric.unit
+
+    /** The description with [target] in it, e.g. "Reach 8,000 steps in a single day". */
+    fun description(target: Int): String =
+        descriptionTemplate.replace("{target}", String.format(Locale.getDefault(), "%,d", target))
 }
 
 /**
@@ -77,53 +94,73 @@ data class ChallengeProgressInputs(
 /** The challenges built into the app. Steppy has no backend, so this list is the whole catalogue. */
 object ChallengeCatalogue {
 
-    const val TEN_K_STEPS = "c1"
-    const val SEVEN_DAY_STREAK = "c2"
+    const val BIG_DAY = "c1"
+    const val STREAK_BUILDER = "c2"
     const val WEEKEND_WALKER = "c3"
-    const val FIFTY_K_WEEK = "c4"
+    const val WEEKLY_TOTAL = "c4"
     const val MORNING_MOVER = "c5"
 
-    /** In display order. */
+    /** In display order. The tier-1 numbers are in PROJECT_PLAN §5 "Adaptive challenges". */
     val ALL: List<ChallengeDefinition> = listOf(
         ChallengeDefinition(
-            id = TEN_K_STEPS,
-            title = "10K Steps Challenge",
-            description = "Reach 10,000 steps in a single day",
-            xpReward = 100,
-            target = 10000,
-            metric = ChallengeMetric.DAILY_STEPS
+            id = BIG_DAY,
+            title = "Big Day",
+            descriptionTemplate = "Reach {target} steps in a single day",
+            metric = ChallengeMetric.DAILY_STEPS,
+            baseXpReward = 100,
+            goalMultiplier = 1.3,
+            minTarget = 1000,
+            maxGoalMultiple = 3.0,
+            legacyTarget = 10000,
+            legacyXpReward = 100
         ),
         ChallengeDefinition(
-            id = SEVEN_DAY_STREAK,
-            title = "7-Day Streak",
-            description = "Keep your daily streak alive for 7 days",
-            xpReward = 150,
-            target = 7,
-            metric = ChallengeMetric.STREAK_DAYS
+            id = STREAK_BUILDER,
+            title = "Streak Builder",
+            descriptionTemplate = "Keep your daily streak alive for {target} days",
+            metric = ChallengeMetric.STREAK_DAYS,
+            baseXpReward = 150,
+            legacyTarget = 7,
+            legacyXpReward = 150
         ),
         ChallengeDefinition(
             id = WEEKEND_WALKER,
             title = "Weekend Walker",
-            description = "Walk 15,000 steps this weekend",
-            xpReward = 100,
-            target = 15000,
-            metric = ChallengeMetric.WEEKEND_STEPS
+            descriptionTemplate = "Walk {target} steps this weekend",
+            metric = ChallengeMetric.WEEKEND_STEPS,
+            baseXpReward = 100,
+            goalMultiplier = 2.0,
+            minTarget = 2000,
+            // 3 × the goal on each of the 2 days
+            maxGoalMultiple = 6.0,
+            legacyTarget = 15000,
+            legacyXpReward = 100
         ),
         ChallengeDefinition(
-            id = FIFTY_K_WEEK,
-            title = "50K This Week",
-            description = "Reach 50,000 steps in one week",
-            xpReward = 250,
-            target = 50000,
-            metric = ChallengeMetric.WEEKLY_STEPS
+            id = WEEKLY_TOTAL,
+            title = "Weekly Total",
+            descriptionTemplate = "Reach {target} steps in one week",
+            metric = ChallengeMetric.WEEKLY_STEPS,
+            baseXpReward = 250,
+            goalMultiplier = 5.0,
+            minTarget = 5000,
+            // 3 × the goal on each of the 7 days
+            maxGoalMultiple = 21.0,
+            legacyTarget = 50000,
+            legacyXpReward = 250
         ),
         ChallengeDefinition(
             id = MORNING_MOVER,
             title = "Morning Mover",
-            description = "Take 2,000 steps before noon",
-            xpReward = 120,
-            target = 2000,
-            metric = ChallengeMetric.STEPS_BEFORE_NOON
+            descriptionTemplate = "Take {target} steps before noon",
+            metric = ChallengeMetric.STEPS_BEFORE_NOON,
+            baseXpReward = 120,
+            goalMultiplier = 0.25,
+            minTarget = 1000,
+            // Never more than the whole daily goal before noon
+            maxGoalMultiple = 1.0,
+            legacyTarget = 2000,
+            legacyXpReward = 120
         )
     )
 
@@ -131,7 +168,7 @@ object ChallengeCatalogue {
 
     fun byId(id: String): ChallengeDefinition? = byId[id]
 
-    /** Progress towards [definition]'s target, never above the target. */
+    /** The value [definition] counts, never below 0. The UI caps it at the challenge's target. */
     fun progress(definition: ChallengeDefinition, inputs: ChallengeProgressInputs): Int {
         val value = when (definition.metric) {
             ChallengeMetric.DAILY_STEPS -> inputs.todaySteps
@@ -140,7 +177,7 @@ object ChallengeCatalogue {
             ChallengeMetric.WEEKLY_STEPS -> inputs.weekSteps
             ChallengeMetric.STEPS_BEFORE_NOON -> inputs.stepsBeforeNoon
         }
-        return value.coerceIn(0, definition.target)
+        return value.coerceAtLeast(0)
     }
 
     /** Progress for every challenge in the catalogue, by id. */

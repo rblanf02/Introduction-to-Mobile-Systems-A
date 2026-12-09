@@ -5,11 +5,13 @@ import com.steppy.app.data.local.ProgressBaseline
 import com.steppy.app.data.local.StepSource
 import com.steppy.app.data.local.UserChallenge
 import com.steppy.app.data.repository.ProgressSnapshot
+import com.steppy.app.data.repository.SavedChallenge
 import com.steppy.app.data.settings.UserSettings
 import com.steppy.app.domain.ActivityLevel
 import com.steppy.app.domain.MainMotivation
 import com.steppy.app.ui.Mascot
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -38,8 +40,10 @@ class BackupCodecTest {
             todaySteps = 4200,
             streak = 9,
             baseXp = 1234,
-            activeChallengeIds = setOf("c1", "c2"),
-            completedChallengeIds = setOf("c2")
+            challenges = listOf(
+                SavedChallenge("c1", tier = 1, isActive = true, target = 10500, xpReward = 100),
+                SavedChallenge("c2", tier = 2, isActive = false)
+            )
         ),
         history = HistoryData(
             baseline = ProgressBaseline.newUser(nov24),
@@ -68,12 +72,12 @@ class BackupCodecTest {
     }
 
     /** Writes [data] as a file with a correct checksum, to test the value checks behind it. */
-    private fun fileWithData(data: BackupDataDto): String {
+    private fun fileWithData(data: BackupDataDto, version: Int = BackupCodec.VERSION): String {
         val compact = Json { encodeDefaults = true }.encodeToString(BackupDataDto.serializer(), data)
         val crc = CRC32().apply { update(compact.toByteArray(Charsets.UTF_8)) }
         return Json.encodeToString(
             BackupFileDto.serializer(),
-            BackupFileDto(BackupCodec.FORMAT, BackupCodec.VERSION, "%08x".format(crc.value), data)
+            BackupFileDto(BackupCodec.FORMAT, version, "%08x".format(crc.value), data)
         )
     }
 
@@ -90,7 +94,7 @@ class BackupCodecTest {
         val empty = Backup(
             createdOn = nov25,
             settings = UserSettings(),
-            progress = ProgressSnapshot(null, 0, 0, 0, emptySet(), emptySet()),
+            progress = ProgressSnapshot(null, 0, 0, 0),
             history = HistoryData(null, emptyList(), emptyList())
         )
         assertEquals(empty, decodeValid(BackupCodec.encode(empty)))
@@ -100,7 +104,7 @@ class BackupCodecTest {
     fun file_isReadableJsonWithFormatAndVersion() {
         val text = BackupCodec.encode(backup)
         assertTrue(text.contains("\"format\": \"steppy-backup\""))
-        assertTrue(text.contains("\"version\": 1"))
+        assertTrue(text.contains("\"version\": 2"))
         assertTrue(text.contains("\"date\": \"2026-11-24\""))
     }
 
@@ -132,7 +136,7 @@ class BackupCodecTest {
 
     @Test
     fun newerVersion_asksToUpdateTheApp() {
-        assertInvalid(BackupCodec.encode(backup).replace("\"version\": 1", "\"version\": 2"), "newer version")
+        assertInvalid(BackupCodec.encode(backup).replace("\"version\": 2", "\"version\": 3"), "newer version")
     }
 
     @Test
@@ -168,7 +172,7 @@ class BackupCodecTest {
         assertInvalid(fileWithData(data.copy(settings = data.settings.copy(mascot = "DRAGON"))), "unknown mascot")
         assertInvalid(fileWithData(data.copy(days = data.days.map { it.copy(source = "GPS") })), "unknown step source")
         assertInvalid(
-            fileWithData(data.copy(progress = data.progress.copy(activeChallenges = listOf("c99")))),
+            fileWithData(data.copy(progress = data.progress.copy(challenges = listOf(SavedChallengeDto("c99", 1, true, 1000, 100))))),
             "unknown challenge"
         )
     }
@@ -185,8 +189,28 @@ class BackupCodecTest {
         val data = validData()
         assertInvalid(fileWithData(data.copy(days = data.days + data.days.first())), "same day twice")
         assertInvalid(
-            fileWithData(data.copy(progress = data.progress.copy(activeChallenges = listOf("c1", "c3", "c4", "c5")))),
+            fileWithData(
+                data.copy(
+                    progress = data.progress.copy(
+                        challenges = listOf("c1", "c3", "c4", "c5").map { SavedChallengeDto(it, 1, true, 1000, 100) }
+                    )
+                )
+            ),
             "too many active"
+        )
+        assertInvalid(
+            fileWithData(data.copy(progress = data.progress.copy(challenges = listOf(SavedChallengeDto("c1", 0, false))))),
+            "isn't valid"
+        )
+        assertInvalid(
+            fileWithData(data.copy(progress = data.progress.copy(challenges = listOf(SavedChallengeDto("c1", 1, true, 0, 100))))),
+            "isn't valid"
+        )
+        assertInvalid(
+            fileWithData(
+                data.copy(progress = data.progress.copy(challenges = List(2) { SavedChallengeDto("c1", 2, false) }))
+            ),
+            "same challenge twice"
         )
         assertInvalid(
             fileWithData(
@@ -194,5 +218,50 @@ class BackupCodecTest {
             ),
             "ends before it starts"
         )
+    }
+
+    // Version 1 files, from before challenge tiers
+
+    private fun versionOneData(): BackupDataDto {
+        val data = validData()
+        return data.copy(
+            progress = data.progress.copy(
+                activeChallenges = listOf("c1", "c2"),
+                completedChallenges = listOf("c2"),
+                challenges = null
+            )
+        )
+    }
+
+    @Test
+    fun versionOneFile_isStillRead() {
+        val restored = decodeValid(fileWithData(versionOneData(), version = 1))
+        assertEquals(
+            listOf(
+                // Active then: keeps the fixed target it was activated with
+                SavedChallenge("c1", tier = 1, isActive = true, target = 10000, xpReward = 100),
+                // Completed then: tier 1 is done, tier 2 is offered
+                SavedChallenge("c2", tier = 2, isActive = false)
+            ),
+            restored.progress.challenges
+        )
+        assertEquals(backup.history, restored.history)
+    }
+
+    @Test
+    fun versionOneFile_withoutChallengeTiers_keepsItsChecksum() {
+        // The new field is left out of the JSON when null, so the checksum of an old file still matches
+        val compact = Json { encodeDefaults = true }.encodeToString(BackupDataDto.serializer(), versionOneData())
+        val progressKeys = Json.parseToJsonElement(compact).jsonObject.getValue("progress").jsonObject.keys
+        assertEquals(
+            setOf("todayDate", "todaySteps", "streak", "xp", "activeChallenges", "completedChallenges"),
+            progressKeys
+        )
+    }
+
+    @Test
+    fun versionTwoFile_withoutChallengeTiers_isRefused() {
+        val data = validData()
+        assertInvalid(fileWithData(data.copy(progress = data.progress.copy(challenges = null))), "isn't a Steppy backup")
     }
 }

@@ -5,6 +5,7 @@ import com.steppy.app.data.local.ProgressBaseline
 import com.steppy.app.data.local.StepSource
 import com.steppy.app.data.local.UserChallenge
 import com.steppy.app.data.repository.ProgressSnapshot
+import com.steppy.app.data.repository.SavedChallenge
 import com.steppy.app.data.settings.UserSettings
 import com.steppy.app.domain.ActivityLevel
 import com.steppy.app.domain.ChallengeCatalogue
@@ -20,11 +21,15 @@ import java.util.zip.CRC32
  * current session state and a CRC32 checksum, completely offline.
  *
  * Format:
- * SQ1|nickname|mascotIdx|baseXp|streak|todaySteps|activeDays|dailyGoal|activityIdx|mainGoalIdx|challenges|date|crc32
+ * SQ2|nickname|mascotIdx|baseXp|streak|todaySteps|activeDays|dailyGoal|activityIdx|mainGoalIdx|challenges|date|crc32
+ *
+ * challenges is `-` or comma-separated `id:tier:active:target:xp` ([SavedChallenge]).
+ * SQ1 codes (before tiers) are still read: there, challenges are `id:0` (active) or `id:1` (completed).
  */
 object SessionQrCodec {
 
-    private const val PREFIX = "SQ1"
+    private const val PREFIX = "SQ2"
+    private const val LEGACY_PREFIX = "SQ1"
     private const val EXPECTED_PARTS = 13
 
     fun encode(
@@ -40,12 +45,9 @@ object SessionQrCodec {
             .ifEmpty { "Walker" }
             .take(BackupCodec.MAX_USERNAME_LENGTH)
 
-        val challengeTokens = (progress.activeChallengeIds + progress.completedChallengeIds)
-            .sorted()
-            .map { id ->
-                val done = if (id in progress.completedChallengeIds) 1 else 0
-                "$id:$done"
-            }
+        val challengeTokens = progress.challenges
+            .sortedBy { it.id }
+            .map { it.encode().replace("|", ":") }
         val challengesField = if (challengeTokens.isEmpty()) "-" else challengeTokens.joinToString(",")
 
         val body = listOf(
@@ -71,7 +73,7 @@ object SessionQrCodec {
         if (trimmed.isEmpty()) return BackupReadResult.Invalid("The QR code is empty.")
 
         val parts = trimmed.split("|")
-        if (parts.size != EXPECTED_PARTS || parts[0] != PREFIX) {
+        if (parts.size != EXPECTED_PARTS || (parts[0] != PREFIX && parts[0] != LEGACY_PREFIX)) {
             return BackupReadResult.Invalid("This isn't a Steppy session QR code.")
         }
 
@@ -99,26 +101,20 @@ object SessionQrCodec {
             val mainGoal = MainMotivation.entries.getOrNull(parts[9].toInt())
                 ?: throw IllegalArgumentException("Invalid main goal.")
 
-            val activeIds = mutableSetOf<String>()
-            val completedIds = mutableSetOf<String>()
-            if (parts[10] != "-") {
-                for (token in parts[10].split(",")) {
-                    val kv = token.split(":")
-                    check(kv.size == 2) { "Invalid challenge format." }
-                    val id = kv[0]
-                    check(ChallengeCatalogue.byId(id) != null) { "Unknown challenge in QR code." }
-                    when (kv[1]) {
-                        "0" -> activeIds.add(id)
-                        "1" -> {
-                            activeIds.add(id)
-                            completedIds.add(id)
-                        }
-                        else -> throw IllegalArgumentException("Invalid challenge status.")
-                    }
+            val tokens = if (parts[10] == "-") emptyList() else parts[10].split(",")
+            val challenges = if (parts[0] == LEGACY_PREFIX) {
+                legacyChallenges(tokens)
+            } else {
+                tokens.map { token ->
+                    val fields = token.split(":")
+                    check(fields.size == 5) { "Invalid challenge format." }
+                    check(ChallengeCatalogue.byId(fields[0]) != null) { "Unknown challenge in QR code." }
+                    SavedChallenge.decode(fields.joinToString("|"))
+                        ?: throw IllegalArgumentException("Invalid challenge in QR code.")
                 }
             }
-            val inProgress = activeIds.count { it !in completedIds }
-            check(inProgress <= ChallengeEvaluator.MAX_ACTIVE) { "Too many active challenges." }
+            check(challenges.map { it.id }.toSet().size == challenges.size) { "Invalid challenge format." }
+            check(challenges.count { it.isActive } <= ChallengeEvaluator.MAX_ACTIVE) { "Too many active challenges." }
 
             val date = LocalDate.parse(parts[11])
 
@@ -138,8 +134,7 @@ object SessionQrCodec {
                 todaySteps = todaySteps,
                 streak = streak,
                 baseXp = baseXp,
-                activeChallengeIds = activeIds,
-                completedChallengeIds = completedIds
+                challenges = challenges
             )
 
             // Preserve streak & active days in Room baseline so refreshStreak() keeps them intact
@@ -167,12 +162,8 @@ object SessionQrCodec {
                 } else {
                     emptyList()
                 },
-                challenges = activeIds.sorted().map { id ->
-                    UserChallenge(
-                        challengeId = id,
-                        activatedOn = date,
-                        completedOn = if (id in completedIds) date else null
-                    )
+                challenges = challenges.filter { it.isActive }.map {
+                    UserChallenge(challengeId = it.id, activatedOn = date, completedOn = null)
                 }
             )
 
@@ -191,6 +182,23 @@ object SessionQrCodec {
         } catch (e: IllegalStateException) {
             BackupReadResult.Invalid(e.message ?: "The QR code data isn't valid.")
         }
+    }
+
+    /** SQ1 tokens: `id:0` active, `id:1` completed. */
+    private fun legacyChallenges(tokens: List<String>): List<SavedChallenge> {
+        val active = mutableListOf<String>()
+        val completed = mutableListOf<String>()
+        for (token in tokens) {
+            val kv = token.split(":")
+            check(kv.size == 2) { "Invalid challenge format." }
+            check(ChallengeCatalogue.byId(kv[0]) != null) { "Unknown challenge in QR code." }
+            when (kv[1]) {
+                "0" -> active += kv[0]
+                "1" -> completed += kv[0]
+                else -> throw IllegalArgumentException("Invalid challenge status.")
+            }
+        }
+        return SavedChallenge.fromLegacy(active, completed)
     }
 
     private fun crc32Hex(text: String): String {
