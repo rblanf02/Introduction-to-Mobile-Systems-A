@@ -5,6 +5,7 @@ import com.steppy.app.data.local.ProgressBaseline
 import com.steppy.app.data.local.StepSource
 import com.steppy.app.data.local.UserChallenge
 import com.steppy.app.data.repository.ProgressSnapshot
+import com.steppy.app.data.repository.SavedChallenge
 import com.steppy.app.data.settings.UserSettings
 import com.steppy.app.domain.ActivityLevel
 import com.steppy.app.domain.ChallengeCatalogue
@@ -47,7 +48,9 @@ sealed interface BackupReadResult {
 object BackupCodec {
 
     const val FORMAT = "steppy-backup"
-    const val VERSION = 1
+    /** 2 added challenge tiers. Version 1 files are still read. */
+    const val VERSION = 2
+    private const val FIRST_VERSION = 1
 
     /** Larger files are refused without reading them (10 years of history is under 1 MB). */
     const val MAX_FILE_BYTES = 5 * 1024 * 1024
@@ -84,11 +87,11 @@ object BackupCodec {
         }
         if (file.format != FORMAT) return invalid(NOT_A_BACKUP)
         if (file.version > VERSION) return invalid("This backup was made by a newer version of Steppy. Update the app first.")
-        if (file.version != VERSION) return invalid(NOT_A_BACKUP)
+        if (file.version < FIRST_VERSION) return invalid(NOT_A_BACKUP)
         if (file.checksum != checksum(file.data)) return invalid("The file is damaged or was changed after it was saved.")
 
         return try {
-            BackupReadResult.Valid(file.data.toBackup())
+            BackupReadResult.Valid(file.data.toBackup(file.version))
         } catch (e: InvalidBackupException) {
             invalid(e.message ?: NOT_A_BACKUP)
         } catch (e: DateTimeParseException) {
@@ -135,8 +138,9 @@ object BackupCodec {
             todaySteps = progress.todaySteps,
             streak = progress.streak,
             xp = progress.baseXp,
-            activeChallenges = progress.activeChallengeIds.sorted(),
-            completedChallenges = progress.completedChallengeIds.sorted()
+            challenges = progress.challenges.sortedBy { it.id }.map {
+                SavedChallengeDto(it.id, it.tier, it.isActive, it.target, it.xpReward)
+            }
         ),
         baseline = history.baseline?.let {
             BaselineDto(
@@ -167,10 +171,10 @@ object BackupCodec {
 
     // ---- File -> Backup, checking every value
 
-    private fun BackupDataDto.toBackup(): Backup = Backup(
+    private fun BackupDataDto.toBackup(version: Int): Backup = Backup(
         createdOn = LocalDate.parse(createdOn),
         settings = settings.toSettings(),
-        progress = progress.toSnapshot(),
+        progress = progress.toSnapshot(version),
         history = HistoryData(
             baseline = baseline?.toBaseline(),
             days = days.map { it.toRecord() }.also { records ->
@@ -197,20 +201,27 @@ object BackupCodec {
         )
     }
 
-    private fun ProgressDto.toSnapshot(): ProgressSnapshot {
+    private fun ProgressDto.toSnapshot(version: Int): ProgressSnapshot {
         check(todaySteps in 0..MAX_STEPS) { "Today's steps in the file aren't valid." }
         check(streak >= 0 && xp >= 0) { "The streak or XP in the file isn't valid." }
-        val known = (activeChallenges + completedChallenges).all { ChallengeCatalogue.byId(it) != null }
-        check(known) { "The file contains an unknown challenge." }
-        val inProgress = activeChallenges.count { it !in completedChallenges }
-        check(inProgress <= ChallengeEvaluator.MAX_ACTIVE) { "The file has too many active challenges." }
+        val saved = if (version == FIRST_VERSION) {
+            val known = (activeChallenges + completedChallenges).all { ChallengeCatalogue.byId(it) != null }
+            check(known) { "The file contains an unknown challenge." }
+            SavedChallenge.fromLegacy(activeChallenges, completedChallenges)
+        } else {
+            val list = challenges ?: throw InvalidBackupException(NOT_A_BACKUP)
+            list.map { SavedChallenge(it.id, it.tier, it.active, it.target, it.xpReward) }
+        }
+        check(saved.all { ChallengeCatalogue.byId(it.id) != null }) { "The file contains an unknown challenge." }
+        check(saved.all { it.isValid() }) { "A challenge in the file isn't valid." }
+        check(saved.map { it.id }.toSet().size == saved.size) { "The file has the same challenge twice." }
+        check(saved.count { it.isActive } <= ChallengeEvaluator.MAX_ACTIVE) { "The file has too many active challenges." }
         return ProgressSnapshot(
             todayDate = todayDate?.let { LocalDate.parse(it) },
             todaySteps = todaySteps,
             streak = streak,
             baseXp = xp,
-            activeChallengeIds = activeChallenges.toSet(),
-            completedChallengeIds = completedChallenges.toSet()
+            challenges = saved
         )
     }
 

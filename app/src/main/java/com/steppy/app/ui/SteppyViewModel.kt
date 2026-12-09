@@ -155,7 +155,8 @@ class SteppyViewModel(
     ) {
         // Saving before the settings are read would overwrite them with the defaults
         if (!_uiState.value.isLoaded) return
-        val updated = _uiState.updateAndGet(transform)
+        // Completed challenges move to their next tier; available ones follow the goal and level
+        val updated = _uiState.updateAndGet { transform(it).withChallengeTiers() }
         repository.saveState(updated)
         saveSettingsIfChanged(updated.settings())
         saveTodayRecord(updated, source)
@@ -363,7 +364,8 @@ class SteppyViewModel(
         val titles = state.challenges
             .filter { it.id in evaluation.newlyCompleted }
             .joinToString(", ") { it.title }
-        return "Challenge completed: $titles! +${evaluation.xpAwarded} XP"
+        val next = if (evaluation.newlyCompleted.size == 1) "Next tier unlocked." else "Next tiers unlocked."
+        return "Challenge completed: $titles! +${evaluation.xpAwarded} XP. $next"
     }
 
     fun dismissBanner() {

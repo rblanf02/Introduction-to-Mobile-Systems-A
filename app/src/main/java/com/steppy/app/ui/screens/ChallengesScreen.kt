@@ -6,8 +6,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -56,7 +54,7 @@ fun ChallengesScreen(
         )
 
         Text(
-            text = "Active challenges (${activeChallenges.count { !it.isCompleted }}/${ChallengeEvaluator.MAX_ACTIVE})",
+            text = "Active challenges (${activeChallenges.size}/${ChallengeEvaluator.MAX_ACTIVE})",
             fontSize = 20.sp,
             fontWeight = FontWeight.Bold,
             color = SteppyDarkNavy
@@ -101,8 +99,9 @@ private fun ActiveChallengeRow(challenge: ChallengeUiItem) {
         modifier = Modifier
             .fillMaxWidth()
             .semantics(mergeDescendants = true) {
-                val status = if (challenge.isCompleted) "Completed" else "In progress"
-                contentDescription = "${challenge.title}, $status, ${challenge.currentProgress} of ${challenge.targetProgress} ${challenge.unit}, plus ${challenge.xpReward} XP"
+                contentDescription = "${challenge.title}, tier ${challenge.tier}, in progress, " +
+                    "${formatter.format(challenge.currentProgress)} of ${formatter.format(challenge.targetProgress)} ${challenge.unit}, " +
+                    "plus ${challenge.xpReward} XP"
             }
     ) {
         Row(
@@ -117,15 +116,8 @@ private fun ActiveChallengeRow(challenge: ChallengeUiItem) {
                     fontWeight = FontWeight.Bold,
                     color = SteppyDarkNavy
                 )
-                if (challenge.isCompleted) {
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Icon(
-                        imageVector = Icons.Default.CheckCircle,
-                        contentDescription = null,
-                        tint = SteppyTealDark,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+                Spacer(modifier = Modifier.width(8.dp))
+                TierBadge(challenge.tier)
             }
             Text(
                 text = "+${challenge.xpReward} XP",
@@ -169,13 +161,16 @@ private fun AvailableChallengeCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = challenge.title,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = SteppyDarkNavy,
-                    modifier = Modifier.weight(1f)
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = challenge.title,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = SteppyDarkNavy
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    TierBadge(challenge.tier)
+                }
                 Text(
                     text = "+${challenge.xpReward} XP",
                     fontSize = 14.sp,
@@ -208,4 +203,19 @@ private fun AvailableChallengeCard(
             }
         }
     }
+}
+
+/** "Tier 2" as text, so the tier never depends on colour alone (AR3). */
+@Composable
+private fun TierBadge(tier: Int) {
+    Text(
+        text = "Tier $tier",
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Bold,
+        color = SteppyTealDark,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(SteppyMintLight)
+            .padding(horizontal = 8.dp, vertical = 2.dp)
+    )
 }

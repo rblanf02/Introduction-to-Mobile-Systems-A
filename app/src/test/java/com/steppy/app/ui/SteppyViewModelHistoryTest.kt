@@ -395,7 +395,8 @@ class SteppyViewModelHistoryTest {
         val vm = viewModel(FakeSettings(withActiveMorningMover(onboardedState())))
         vm.onSensorStepsUpdated(5000)
 
-        assertFalse(vm.morningMover().isCompleted)
+        assertEquals(1, vm.morningMover().tier)
+        assertTrue(vm.morningMover().isActive)
         assertEquals(0, vm.morningMover().currentProgress)
     }
 
@@ -405,7 +406,10 @@ class SteppyViewModelHistoryTest {
         val vm = viewModel(FakeSettings(withActiveMorningMover(onboardedState())))
         vm.onSensorStepsUpdated(2100)
 
-        assertTrue(vm.morningMover().isCompleted)
+        // Completed: tier 2 is offered, and the slot is free again
+        assertEquals(2, vm.morningMover().tier)
+        assertFalse(vm.morningMover().isActive)
+        assertEquals(120, vm.uiState.value.baseXP)
     }
 
     @Test
@@ -417,7 +421,7 @@ class SteppyViewModelHistoryTest {
         val vm = viewModel(FakeSettings(withActiveMorningMover(onboardedState())))
 
         assertEquals(2400, vm.uiState.value.stepsBeforeNoon)
-        assertTrue(vm.morningMover().isCompleted)
+        assertEquals(2, vm.morningMover().tier)
     }
 
     @Test
@@ -446,5 +450,78 @@ class SteppyViewModelHistoryTest {
         assertEquals(0, vm.uiState.value.todaySteps)
         // Monday's goal was met, so the streak counts it
         assertEquals(1, vm.uiState.value.currentStreak)
+    }
+
+    // Adaptive challenges and tiers
+
+    private fun SteppyViewModel.challenge(id: String) = uiState.value.challenges.single { it.id == id }
+
+    @Test
+    fun availableTargets_followTheDailyGoal() {
+        val vm = viewModel(FakeSettings(onboardedState(goal = 6000)))
+        assertEquals(8000, vm.challenge(ChallengeCatalogue.BIG_DAY).targetProgress)
+
+        vm.updateDailyGoal(10000)
+        assertEquals(13000, vm.challenge(ChallengeCatalogue.BIG_DAY).targetProgress)
+    }
+
+    @Test
+    fun goalChange_doesNotMoveTheTargetOfAnActiveChallenge() {
+        val vm = viewModel(FakeSettings(onboardedState(goal = 6000)))
+        vm.activateChallenge(ChallengeCatalogue.BIG_DAY)
+
+        vm.updateDailyGoal(10000)
+
+        assertEquals(8000, vm.challenge(ChallengeCatalogue.BIG_DAY).targetProgress)
+        assertEquals(50000, vm.challenge(ChallengeCatalogue.WEEKLY_TOTAL).targetProgress)
+    }
+
+    @Test
+    fun completingAChallenge_unlocksAHarderTier_andAwardsXpOnce() {
+        val vm = viewModel(FakeSettings(onboardedState(goal = 6000)))
+        vm.activateChallenge(ChallengeCatalogue.BIG_DAY)
+
+        vm.addSteps(8000)
+        assertTrue(vm.uiState.value.statusBannerMessage.orEmpty().contains("Next tier unlocked"))
+        vm.addSteps(500)
+
+        val bigDay = vm.challenge(ChallengeCatalogue.BIG_DAY)
+        assertEquals(2, bigDay.tier)
+        assertFalse(bigDay.isActive)
+        assertEquals(10000, bigDay.targetProgress)
+        assertEquals(125, bigDay.xpReward)
+        assertEquals(100, vm.uiState.value.baseXP)
+    }
+
+    @Test
+    fun theNextTier_awardsItsOwnXp() {
+        val vm = viewModel(FakeSettings(onboardedState(goal = 6000)))
+        vm.activateChallenge(ChallengeCatalogue.BIG_DAY)
+        vm.addSteps(8000)
+
+        vm.activateChallenge(ChallengeCatalogue.BIG_DAY)
+        vm.addSteps(2000)
+
+        assertEquals(3, vm.challenge(ChallengeCatalogue.BIG_DAY).tier)
+        assertEquals(100 + 125, vm.uiState.value.baseXP)
+    }
+
+    @Test
+    fun tiersAndActiveTargets_surviveARestart() {
+        val saved = FakeSettings(onboardedState(goal = 6000))
+        val vm = viewModel(saved)
+        vm.activateChallenge(ChallengeCatalogue.BIG_DAY)
+        vm.addSteps(8000)
+        vm.activateChallenge(ChallengeCatalogue.BIG_DAY)
+        vm.activateChallenge(ChallengeCatalogue.MORNING_MOVER)
+        vm.updateDailyGoal(10000)
+
+        val reopened = viewModel(FakeSettings(SteppyUiState().withProgress(saved.saved.progressSnapshot())))
+
+        val bigDay = reopened.challenge(ChallengeCatalogue.BIG_DAY)
+        assertEquals(2, bigDay.tier)
+        assertTrue(bigDay.isActive)
+        assertEquals(10000, bigDay.targetProgress)
+        assertEquals(1500, reopened.challenge(ChallengeCatalogue.MORNING_MOVER).targetProgress)
     }
 }

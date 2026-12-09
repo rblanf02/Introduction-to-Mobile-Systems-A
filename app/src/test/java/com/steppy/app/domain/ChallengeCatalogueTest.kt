@@ -22,18 +22,25 @@ class ChallengeCatalogueTest {
     }
 
     @Test
-    fun `every challenge has a positive target and reward`() {
+    fun `every challenge has a positive reward and legacy target`() {
         ChallengeCatalogue.ALL.forEach {
-            assertTrue(it.id, it.target > 0)
-            assertTrue(it.id, it.xpReward > 0)
+            assertTrue(it.id, it.baseXpReward > 0)
+            assertTrue(it.id, it.legacyTarget > 0)
         }
     }
 
     @Test
     fun `weekend walker counts steps, not walks`() {
         val walker = ChallengeCatalogue.byId(ChallengeCatalogue.WEEKEND_WALKER)!!
-        assertEquals(15000, walker.target)
         assertEquals("steps", walker.unit)
+        assertEquals(15000, walker.legacyTarget)
+    }
+
+    @Test
+    fun `the description shows the target`() {
+        val bigDay = ChallengeCatalogue.byId(ChallengeCatalogue.BIG_DAY)!!
+        val text = bigDay.description(8000)
+        assertTrue(text, text.startsWith("Reach 8") && text.endsWith("000 steps in a single day"))
     }
 
     @Test
@@ -50,11 +57,10 @@ class ChallengeCatalogueTest {
     }
 
     @Test
-    fun `progress never goes above the target or below 0`() {
-        val big = inputs.copy(todaySteps = 25000, stepsBeforeNoon = 5000)
-        assertEquals(10000, ChallengeCatalogue.progressById(big)["c1"])
-        assertEquals(2000, ChallengeCatalogue.progressById(big)["c5"])
+    fun `progress is never below 0`() {
         assertEquals(0, ChallengeCatalogue.progressById(inputs.copy(streak = -1))["c2"])
+        // Not capped here: the UI caps it at the target of the user's tier
+        assertEquals(25000, ChallengeCatalogue.progressById(inputs.copy(todaySteps = 25000))["c1"])
     }
 
     @Test
