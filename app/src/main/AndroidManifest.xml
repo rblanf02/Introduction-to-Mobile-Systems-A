@@ -9,9 +9,12 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.sensor.stepcounter" android:required="false" />
 
+    <!-- No Android Auto Backup: Steppy uploads nothing (PROJECT_PLAN §7). Moving to a new phone
+         uses the QR code or the JSON file. On Android 12+ the device-to-device copy is turned
+         off in data_extraction_rules, because allowBackup="false" doesn't cover it there. -->
     <application
         android:name=".SteppyApplication"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
