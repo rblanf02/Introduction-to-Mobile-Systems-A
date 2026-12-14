@@ -58,6 +58,7 @@ class MainActivity : ComponentActivity() {
                 SteppyApp(
                     viewModel = steppyViewModel,
                     showManualEntry = !sensorIsTracking,
+                    onDeletePlatformData = { container.platformPreferences.clearStepRecord() },
                     sensorSection = {
                         StepTrackingSection(
                             stepRepository = stepRepository,

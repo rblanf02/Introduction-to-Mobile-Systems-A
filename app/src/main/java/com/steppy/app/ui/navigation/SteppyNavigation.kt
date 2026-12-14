@@ -24,7 +24,8 @@ import com.steppy.app.ui.screens.*
 @Composable
 fun SteppyApp(viewModel: SteppyViewModel,
               sensorSection: @Composable () -> Unit = {},
-              showManualEntry: Boolean = true) {
+              showManualEntry: Boolean = true,
+              onDeletePlatformData: () -> Unit = {}) {
     val uiState by viewModel.uiState.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val pendingRestore by viewModel.pendingRestore.collectAsState()
@@ -117,7 +118,10 @@ fun SteppyApp(viewModel: SteppyViewModel,
                         notificationsAllowed = reminders.notificationsAllowed,
                         onAllowNotifications = reminders.onAllowNotifications,
                         onSendTestReminder = reminders.onSendTestReminder,
-                        onResetAllData = viewModel::resetAllData,
+                        onResetAllData = {
+                            onDeletePlatformData()
+                            viewModel.resetAllData()
+                        },
                         onBackupToFile = backupFiles.saveBackup,
                         onRestoreFromFile = backupFiles.pickRestoreFile,
                         onExportSessionQr = { viewModel.createSessionQrPayload() },
