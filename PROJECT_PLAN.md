@@ -164,8 +164,9 @@ The main goal chosen in Setup orders the suggested challenges (e.g. "Build a str
 
 - Kotlin + Jetpack Compose
 - Navigation Compose
-- Room (daily records, challenges)
-- DataStore (goal, nickname, main goal, mascot, settings)
+- Room (daily records, progress baseline)
+- DataStore (goal, nickname, main goal, mascot, height, settings)
+- SharedPreferences (today's progress: steps, streak, XP, challenge tiers — see *Data model*)
 - WorkManager (periodic step snapshots, daily reminder)
 - kotlinx.serialization (backup file, QR payload)
 - ZXing `core` (QR generation) + Google Code Scanner (QR scanning)
@@ -221,6 +222,8 @@ Streak, hearts, XP, and level are **derived** rather than stored, to keep them c
 
 A new user has a baseline of all zeros (`asOf` = install date), so the logic is the same for new and transferred users. The baseline only becomes non-zero after a QR transfer, which sends a limited history window (see *Data backup and transfer*).
 
+**Where challenge state is kept (as built, Dec 2026):** the `user_challenges` table above still exists in Room, but it is **not** where the app keeps challenge progress. Each challenge's tier, whether it is active, and the target and XP fixed when it was activated are saved with today's progress (`SavedChallenge` in `LocalSteppyRepository`, SharedPreferences file `steppy_local_db`, together with today's steps, streak and the XP earned so far). So the adaptive challenges needed **no Room migration**: `UserChallenge` has no `tier`, `target` or `xpReward` column. Challenges saved before tiers existed are converted when read (completed → tier 2; active → tier 1 with its old fixed target and XP). The backup file (format version 2 and later) and the QR code (`SQ2`) carry the tiers, and older files and codes are still read.
+
 ### Step sensor notes
 
 - `TYPE_STEP_COUNTER` returns the total steps **since the last device reboot**, not today's steps.
@@ -234,16 +237,45 @@ A new user has a baseline of all zeros (`asOf` = install date), so the logic is 
 ### Gamification rules
 
 - **XP per day** = `steps / 100`, plus a **+50 bonus** if the goal is met.
-- **Challenge XP:** fixed reward per challenge (e.g. +100, +150, +250), awarded once on completion.
-- **Level** thresholds: 100, 250, 500, 1000, ... (or `level = floor(sqrt(totalXP / 50))`).
+- **Challenge XP:** a reward per challenge and tier (tier 1: +100 to +250), awarded once when that tier is completed. It grows with the tier and is capped at **5 × the tier-1 reward** (see *Adaptive challenges*).
+- **Level** = `floor(sqrt(totalXP / 50)) + 1`, so level 1 starts at 0 XP, level 2 at 50, level 3 at 200, level 4 at 450 (level *n* needs `(n − 1)² × 50` XP). In `XpCalculator`.
 - **Level rewards** (the presentation mentions "Next reward unlocked at Level 5"): *to confirm* — proposal: extra mascots or mascot outfits unlocked at levels 5 and 10. If not implemented, remove the "rewards/achievements" wording from the slides and the Today screen.
 - **Hearts (streak freezes):** earn 1 for every 7-day streak, holding at most 2. A missed day uses 1 heart instead of resetting the streak.
-- **Challenges:** step-based only (the app cannot detect separate "walks"); at most 3 active at once. Examples:
-  - *10K Steps Challenge* — reach 10,000 steps in one day (+100 XP)
-  - *7-Day Streak* — keep the streak for 7 days (+150 XP)
-  - *Weekend Walker* — walk 15,000 steps over Saturday and Sunday (+100 XP) *(reworded from "Complete 3 walks", which cannot be detected)*
-  - *50K This Week* — reach 50,000 steps in one week (+250 XP)
-  - *Morning Mover* — take 2,000 steps before noon (+120 XP), based on `stepsBeforeNoon` (accuracy ±15 minutes)
+- **Challenges:** step-based only (the app cannot detect separate "walks"); at most 3 active at once. The built-in catalogue (`ChallengeCatalogue`), with tier-1 values for a 10,000-step goal:
+  - *Big Day* (was *10K Steps Challenge*) — reach 13,000 steps in one day (+100 XP)
+  - *Streak Builder* (was *7-Day Streak*) — keep the streak for 7 days (+150 XP)
+  - *Weekend Walker* — walk 20,000 steps over Saturday and Sunday (+100 XP) *(reworded from "Complete 3 walks", which cannot be detected)*
+  - *Weekly Total* (was *50K This Week*) — reach 50,000 steps in one week (+250 XP)
+  - *Morning Mover* — take 2,500 steps before noon (+120 XP), based on `stepsBeforeNoon` (accuracy ±15 minutes)
+
+  The names no longer contain numbers, because the targets are calculated (see *Adaptive challenges*). The ids (`c1`–`c5`) did not change, so saved progress still matches.
+
+### Adaptive challenges
+
+Pure Kotlin in `domain/ChallengeTargets.kt`, with the per-challenge numbers in `ChallengeCatalogue`.
+
+- **Tier-1 target from the Setup options.** Step targets are a multiple of the daily goal, rounded to the nearest 500 steps, with a minimum:
+
+  | Challenge | Tier-1 target | Minimum | 3,000 goal | 6,000 goal | 10,000 goal |
+  |---|---|---|---|---|---|
+  | Big Day | 1.3 × goal | 1,000 | 4,000 | 8,000 | 13,000 |
+  | Weekend Walker | 2 × goal over Sat + Sun | 2,000 | 6,000 | 12,000 | 20,000 |
+  | Weekly Total | 5 × goal in a week | 5,000 | 15,000 | 30,000 | 50,000 |
+  | Morning Mover | 0.25 × goal before noon | 1,000 | 1,000 | 1,500 | 2,500 |
+
+  *Streak Builder* starts at a length set by the **activity level**: Just starting → 3 days, Somewhat active → 5, Very active → 7.
+- **Tiers that get harder.** Completing tier *n* awards its XP once and offers tier *n + 1*: step targets × 1.25 (rounded to 500), streak + 3 days, XP × 1.25 (rounded to 5).
+- **Caps.** A step target never goes above 3 × the daily goal per day it covers (Big Day 3 ×, Weekend Walker 6 ×, Weekly Total 21 ×; Morning Mover never more than the whole goal). XP stops growing at **5 × the tier-1 XP** (reached at tier 9), so challenges cannot outweigh daily XP.
+- **Fixed once active.** The target and XP are fixed when the challenge is activated, so a later goal change only moves the targets of challenges that are not active.
+- **Never easier after a bad week.** The tier only goes up after a completion; failing or ignoring a challenge never lowers it and never affects the streak.
+- The multipliers are a first guess, to tune after trying them on a phone and in the usability sessions.
+
+### Estimated distance
+
+- Today shows an estimate, not a measurement: **distance = `steps × stride`**.
+- **Stride** = `0.415 × height` when the user has set a height in Profile, otherwise **0.75 m** (a typical adult stride).
+- Height is **optional** (100–250 cm), stored only in DataStore, included in the JSON file backup and removed by "Delete my data". It is not part of the QR payload, so after a QR transfer the default stride is used until it is set again.
+- The rule is a pure function in `domain/DistanceEstimator.kt`.
 
 ### Data backup and transfer
 
@@ -263,8 +295,7 @@ Since there is no server, data must be moved to a new phone manually. There are 
   - format `version` and a checksum
   - a `ProgressBaseline` calculated on the old phone for the first day of the window (XP, streak, hearts and active days *before* that day)
   - the last ~183 days of `{ steps, goal }` (goal stored as change points, not per day), **including today's partial steps**
-  - active challenges (0–3) with their activation dates
-  - IDs of **completed** challenges, so one-time challenges are not offered again
+  - each challenge's tier, and for active challenges (0–3) the target and XP fixed at activation
   - settings: username, main goal, mascot, daily goal, reminder time
 - **Size target:** ≤ ~1 KB, so it fits in a single, easy-to-scan QR code (the maximum is ~2.9 KB, but very dense codes are hard to scan from a screen). *To be verified with 6 months of test data in Week 10*; if it does not fit, reduce the window to 3 months.
 - **After a transfer**, the Progress chart shows "History before \<date\> was not transferred" instead of empty bars that would look like zero steps.
@@ -295,7 +326,7 @@ Since there is no server, data must be moved to a new phone manually. There are 
 - QR transfer on a day with partial steps (today's steps are kept)
 - QR import with wrong version or checksum, or a non-Steppy QR code
 - 6 months of realistic test data fits in one QR code (size check)
-- Completed one-time challenge is not offered again after transfer
+- A completed challenge is offered at its next tier after transfer, not at tier 1
 - Notification permission denied → app works without reminders
 
 ---
@@ -320,8 +351,8 @@ Additional check (mentioned on the "Mobile for Social Good" slide):
 
 ## 7. Privacy
 
-- Data collected: daily step counts (total and before noon), goal, username, main goal, activity level, mascot choice, reminder time, challenge progress.
-- No full names, emails, location, weight, or other health data in the MVP.
+- Data collected: daily step counts (total and before noon), goal, username, main goal, activity level, mascot choice, reminder time, challenge progress, and an optional height (only for the estimated distance).
+- No full names, emails, location, weight, or other health data in the MVP. Height is optional: if it is not set, the distance uses a default stride.
 - All data stored locally (Room/DataStore); the app has no network access at all (no `INTERNET` permission).
 - "Backup to file" saves the user's data to a file they choose; nothing is uploaded by the app.
 - "Restore from file" and QR import validate the data first and ask for confirmation before replacing existing data.

@@ -36,7 +36,14 @@ internal data class SettingsDto(
     val activityLevel: String,
     val dailyGoal: Int,
     val manualMode: Boolean,
-    val reminders: Boolean
+    val reminders: Boolean,
+    /**
+     * Version 3: optional height in cm. Left out of the JSON when null, so version 1 and 2
+     * files still have the same checksum when they are read.
+     */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val heightCm: Int? = null
 )
 
 @Serializable

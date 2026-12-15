@@ -9,6 +9,7 @@ import com.steppy.app.domain.ChallengeDefinition
 import com.steppy.app.domain.ChallengeProgressInputs
 import com.steppy.app.domain.ChallengeState
 import com.steppy.app.domain.ChallengeTargets
+import com.steppy.app.domain.DistanceEstimator
 import com.steppy.app.domain.LevelProgress
 import com.steppy.app.domain.MainMotivation
 import com.steppy.app.domain.XpCalculator
@@ -139,6 +140,8 @@ data class SteppyUiState(
     val totalActiveDays: Int = 0,
     val isManualMode: Boolean = false,
     val remindersEnabled: Boolean = true,
+    /** Optional height for the estimated distance; null = not set (default stride). */
+    val heightCm: Int? = null,
     val language: String = "English",
     val statusBannerMessage: String? = null,
     val weeklyBars: List<DayBarUi> = defaultWeeklyBars(goal = 10000, todaySteps = 0),
@@ -152,6 +155,10 @@ data class SteppyUiState(
 
     val isTodayGoalMet: Boolean
         get() = todaySteps >= dailyGoal
+
+    /** Today's estimated distance (PROJECT_PLAN §5 "Estimated distance"). */
+    val estimatedDistanceKm: Double
+        get() = DistanceEstimator.distanceKm(todaySteps, heightCm)
 
     val totalXP: Int
         get() = baseXP + XpCalculator.dayXp(todaySteps, dailyGoal)
@@ -184,7 +191,8 @@ fun SteppyUiState.settings(): UserSettings = UserSettings(
     activityLevel = activityLevel,
     dailyGoal = dailyGoal,
     isManualMode = isManualMode,
-    remindersEnabled = remindersEnabled
+    remindersEnabled = remindersEnabled,
+    heightCm = heightCm
 )
 
 fun SteppyUiState.withSettings(settings: UserSettings): SteppyUiState = copy(
@@ -196,6 +204,7 @@ fun SteppyUiState.withSettings(settings: UserSettings): SteppyUiState = copy(
     dailyGoal = settings.dailyGoal,
     isManualMode = settings.isManualMode,
     remindersEnabled = settings.remindersEnabled,
+    heightCm = settings.heightCm,
     weeklyBars = defaultWeeklyBars(settings.dailyGoal, todaySteps)
 ).withChallengeTiers()
 

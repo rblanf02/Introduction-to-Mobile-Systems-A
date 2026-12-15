@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -19,12 +20,14 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.steppy.app.data.backup.Backup
 import com.steppy.app.platform.backup.QrCodeGenerator
 import com.steppy.app.platform.backup.QrScannerDialog
 import com.steppy.app.ui.Mascot
+import com.steppy.app.ui.DistanceText
 import com.steppy.app.ui.SteppyUiState
 import com.steppy.app.ui.components.GoalEditDialog
 import com.steppy.app.ui.components.SteppyTopHeader
@@ -52,7 +55,9 @@ fun ProfileScreen(
     onBackupToFile: () -> Unit = {},
     onRestoreFromFile: () -> Unit = {},
     onExportSessionQr: () -> String = { "" },
-    onSessionQrScanned: (String) -> Unit = {}
+    onSessionQrScanned: (String) -> Unit = {},
+    /** Saves the optional height in cm, or clears it with null (PROJECT_PLAN §5 "Estimated distance"). */
+    onUpdateHeight: (Int?) -> Unit = {}
 ) {
     var showGoalDialog by remember { mutableStateOf(false) }
     var showEditProfileDialog by remember { mutableStateOf(false) }
@@ -61,6 +66,15 @@ fun ProfileScreen(
     val formatter = remember { NumberFormat.getIntegerInstance(Locale.getDefault()) }
     var qrPayloadToShow by remember { mutableStateOf<String?>(null) }
     var showQrScannerDialog by remember { mutableStateOf(false) }
+    var showHeightDialog by remember { mutableStateOf(false) }
+
+    if (showHeightDialog) {
+        HeightEditDialog(
+            currentHeightCm = uiState.heightCm,
+            onDismiss = { showHeightDialog = false },
+            onSaveHeight = onUpdateHeight
+        )
+    }
 
     if (showGoalDialog) {
         GoalEditDialog(
@@ -309,6 +323,13 @@ fun ProfileScreen(
                 HorizontalDivider(color = SteppyDivider)
 
                 SettingsRow(
+                    title = "Height (optional)",
+                    trailingText = uiState.heightCm?.let { "$it cm" } ?: "Not set",
+                    onClick = { showHeightDialog = true }
+                )
+                HorizontalDivider(color = SteppyDivider)
+
+                SettingsRow(
                     title = "Show session QR",
                     onClick = { qrPayloadToShow = onExportSessionQr() }
                 )
@@ -432,6 +453,59 @@ private fun EditProfileDialog(
             Button(
                 onClick = {
                     onSave(name, mascot)
+                    onDismiss()
+                },
+                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            ) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+/**
+ * Optional height for the estimated distance (PROJECT_PLAN §5 "Estimated distance").
+ * An empty field clears the height; the 100–250 cm range is checked by the ViewModel.
+ */
+@Composable
+private fun HeightEditDialog(
+    currentHeightCm: Int?,
+    onDismiss: () -> Unit,
+    onSaveHeight: (Int?) -> Unit
+) {
+    var heightText by remember { mutableStateOf(currentHeightCm?.toString().orEmpty()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Height (optional)", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    "Only used to estimate your walking distance on Today. " +
+                            "Leave it empty to use a typical stride instead.",
+                    fontSize = 14.sp
+                )
+                OutlinedTextField(
+                    value = heightText,
+                    onValueChange = { heightText = DistanceText.sanitizeHeightInput(it) },
+                    label = { Text("Height in cm (100 - 250)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onSaveHeight(DistanceText.parseHeightInput(heightText))
                     onDismiss()
                 },
                 modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)

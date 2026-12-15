@@ -10,6 +10,7 @@ import com.steppy.app.data.settings.UserSettings
 import com.steppy.app.domain.ActivityLevel
 import com.steppy.app.domain.ChallengeCatalogue
 import com.steppy.app.domain.ChallengeEvaluator
+import com.steppy.app.domain.DistanceEstimator
 import com.steppy.app.domain.MainMotivation
 import com.steppy.app.ui.Mascot
 import kotlinx.serialization.SerializationException
@@ -48,8 +49,8 @@ sealed interface BackupReadResult {
 object BackupCodec {
 
     const val FORMAT = "steppy-backup"
-    /** 2 added challenge tiers. Version 1 files are still read. */
-    const val VERSION = 2
+    /** 2 added challenge tiers, 3 the optional height. Version 1 and 2 files are still read. */
+    const val VERSION = 3
     private const val FIRST_VERSION = 1
 
     /** Larger files are refused without reading them (10 years of history is under 1 MB). */
@@ -131,7 +132,8 @@ object BackupCodec {
             activityLevel = settings.activityLevel.name,
             dailyGoal = settings.dailyGoal,
             manualMode = settings.isManualMode,
-            reminders = settings.remindersEnabled
+            reminders = settings.remindersEnabled,
+            heightCm = settings.heightCm
         ),
         progress = ProgressDto(
             todayDate = progress.todayDate?.toString(),
@@ -189,6 +191,7 @@ object BackupCodec {
     private fun SettingsDto.toSettings(): UserSettings {
         check(username.isNotBlank() && username.length <= MAX_USERNAME_LENGTH) { "The nickname in the file isn't valid." }
         check(dailyGoal in GOAL_RANGE) { "The daily goal in the file isn't valid." }
+        check(DistanceEstimator.isValidHeight(heightCm)) { "The height in the file isn't valid." }
         return UserSettings(
             isOnboardingCompleted = onboarded,
             username = username,
@@ -197,7 +200,8 @@ object BackupCodec {
             activityLevel = enumNamed<ActivityLevel>(activityLevel, "activity level"),
             dailyGoal = dailyGoal,
             isManualMode = manualMode,
-            remindersEnabled = reminders
+            remindersEnabled = reminders,
+            heightCm = heightCm
         )
     }
 

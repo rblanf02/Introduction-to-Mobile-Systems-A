@@ -68,4 +68,33 @@ class DataStoreSettingsRepositoryTest {
         assertEquals(Mascot.SLOTH, loaded.mascot)
         assertEquals(MainMotivation.MOVE_MORE, loaded.mainGoal)
     }
+
+    @Test
+    fun savedHeight_isReadBack() = runTest {
+        val repo = DataStoreSettingsRepository(dataStore(backgroundScope))
+
+        repo.save(custom.copy(heightCm = 168))
+
+        assertEquals(168, repo.load().heightCm)
+    }
+
+    @Test
+    fun savingNoHeight_removesTheStoredHeight() = runTest {
+        val repo = DataStoreSettingsRepository(dataStore(backgroundScope))
+        repo.save(custom.copy(heightCm = 168))
+
+        repo.save(custom.copy(heightCm = null))
+
+        assertEquals(null, repo.load().heightCm)
+    }
+
+    @Test
+    fun clear_removesTheHeight() = runTest {
+        val repo = DataStoreSettingsRepository(dataStore(backgroundScope))
+        repo.save(custom.copy(heightCm = 168))
+
+        repo.clear()
+
+        assertEquals(UserSettings(), repo.load())
+    }
 }

@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.steppy.app.ui.DistanceText
 import com.steppy.app.ui.SteppyUiState
 import com.steppy.app.ui.components.ManualStepEntryDialog
 import com.steppy.app.ui.components.SteppyTopHeader
@@ -163,6 +164,46 @@ fun TodayScreen(
                     fontSize = 14.sp,
                     color = if (uiState.isTodayGoalMet) SteppyTealDark else SteppyTextGray,
                     fontWeight = if (uiState.isTodayGoalMet) FontWeight.SemiBold else FontWeight.Normal
+                )
+            }
+        }
+
+        val locale = Locale.getDefault()
+        val distanceLabel = DistanceText.shortLabel(uiState.estimatedDistanceKm, locale)
+        val distanceSpoken = DistanceText.spokenLabel(uiState.estimatedDistanceKm, locale)
+        val strideNote = if (uiState.heightCm != null) {
+            "Estimate based on your height."
+        } else {
+            "Estimate based on a typical stride. Add your height in Profile for a closer estimate."
+        }
+        Card(
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = SteppyCardWhite),
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics(mergeDescendants = true) {
+                    contentDescription = "Estimated distance today: $distanceSpoken. $strideNote"
+                }
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = "ESTIMATED DISTANCE",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = SteppyTextGray
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = distanceLabel,
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = SteppyDarkNavy
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = strideNote,
+                    fontSize = 12.sp,
+                    color = SteppyTextGray
                 )
             }
         }

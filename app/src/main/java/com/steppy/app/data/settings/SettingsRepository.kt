@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.SharedPreferencesMigration
 import androidx.datastore.preferences.preferencesDataStoreFile
 import com.steppy.app.domain.ActivityLevel
+import com.steppy.app.domain.DistanceEstimator
 import com.steppy.app.domain.MainMotivation
 import com.steppy.app.ui.Mascot
 import kotlinx.coroutines.flow.first
@@ -25,7 +26,9 @@ data class UserSettings(
     val dailyGoal: Int = 10000,
     /** True when the user logs steps by hand (no permission or no sensor). */
     val isManualMode: Boolean = false,
-    val remindersEnabled: Boolean = true
+    val remindersEnabled: Boolean = true,
+    /** Optional, for the estimated distance (PROJECT_PLAN §5 "Estimated distance"); null = not set. */
+    val heightCm: Int? = null
 )
 
 interface SettingsRepository {
@@ -52,6 +55,8 @@ class DataStoreSettingsRepository(
             prefs[Keys.DAILY_GOAL] = settings.dailyGoal
             prefs[Keys.MANUAL_MODE] = settings.isManualMode
             prefs[Keys.REMINDERS] = settings.remindersEnabled
+            val height = settings.heightCm
+            if (height == null) prefs.remove(Keys.HEIGHT_CM) else prefs[Keys.HEIGHT_CM] = height
         }
     }
 
@@ -72,6 +77,8 @@ class DataStoreSettingsRepository(
         val DAILY_GOAL = intPreferencesKey("daily_goal")
         val MANUAL_MODE = booleanPreferencesKey("manual_mode")
         val REMINDERS = booleanPreferencesKey("reminders")
+        /** Added after the move to DataStore, so it is not in [ALL]. */
+        val HEIGHT_CM = intPreferencesKey("height_cm")
 
         val ALL = listOf(
             ONBOARDED, USERNAME, MASCOT, MAIN_GOAL, ACTIVITY_LEVEL, DAILY_GOAL, MANUAL_MODE, REMINDERS
@@ -117,7 +124,8 @@ class DataStoreSettingsRepository(
                 activityLevel = enumOrDefault(this[Keys.ACTIVITY_LEVEL], defaults.activityLevel),
                 dailyGoal = this[Keys.DAILY_GOAL] ?: defaults.dailyGoal,
                 isManualMode = this[Keys.MANUAL_MODE] ?: defaults.isManualMode,
-                remindersEnabled = this[Keys.REMINDERS] ?: defaults.remindersEnabled
+                remindersEnabled = this[Keys.REMINDERS] ?: defaults.remindersEnabled,
+                heightCm = this[Keys.HEIGHT_CM]?.takeIf { DistanceEstimator.isValidHeight(it) }
             )
         }
     }

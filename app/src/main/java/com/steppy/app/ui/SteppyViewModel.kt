@@ -18,6 +18,7 @@ import com.steppy.app.domain.ChallengeEvaluation
 import com.steppy.app.domain.ChallengeEvaluator
 import com.steppy.app.domain.ChallengeProgressInputs
 import com.steppy.app.domain.DayProgress
+import com.steppy.app.domain.DistanceEstimator
 import com.steppy.app.domain.MainMotivation
 import com.steppy.app.domain.MorningSteps
 import com.steppy.app.domain.StreakCalculator
@@ -394,6 +395,20 @@ class SteppyViewModel(
                 statusBannerMessage = "Profile updated."
             )
         }
+    }
+
+    /**
+     * Sets or clears (null) the optional height used for the estimated distance
+     * (PROJECT_PLAN §5 "Estimated distance"). A height outside the valid range changes nothing.
+     */
+    fun updateHeight(heightCm: Int?) {
+        if (!DistanceEstimator.isValidHeight(heightCm)) {
+            showMessage(
+                "Enter a height between ${DistanceEstimator.MIN_HEIGHT_CM} and ${DistanceEstimator.MAX_HEIGHT_CM} cm."
+            )
+            return
+        }
+        updateAndPersist { it.copy(heightCm = heightCm) }
     }
 
     fun toggleReminders(enabled: Boolean) {

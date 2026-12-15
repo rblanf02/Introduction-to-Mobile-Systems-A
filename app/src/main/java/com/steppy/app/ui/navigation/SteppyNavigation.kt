@@ -121,7 +121,8 @@ fun SteppyApp(viewModel: SteppyViewModel,
                         onBackupToFile = backupFiles.saveBackup,
                         onRestoreFromFile = backupFiles.pickRestoreFile,
                         onExportSessionQr = { viewModel.createSessionQrPayload() },
-                        onSessionQrScanned = { raw -> viewModel.onQrScanned(raw) }
+                        onSessionQrScanned = { raw -> viewModel.onQrScanned(raw) },
+                        onUpdateHeight = viewModel::updateHeight
                     )
                 }
             }

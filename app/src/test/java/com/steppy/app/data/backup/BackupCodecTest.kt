@@ -104,7 +104,7 @@ class BackupCodecTest {
     fun file_isReadableJsonWithFormatAndVersion() {
         val text = BackupCodec.encode(backup)
         assertTrue(text.contains("\"format\": \"steppy-backup\""))
-        assertTrue(text.contains("\"version\": 2"))
+        assertTrue(text.contains("\"version\": 3"))
         assertTrue(text.contains("\"date\": \"2026-11-24\""))
     }
 
@@ -136,7 +136,7 @@ class BackupCodecTest {
 
     @Test
     fun newerVersion_asksToUpdateTheApp() {
-        assertInvalid(BackupCodec.encode(backup).replace("\"version\": 2", "\"version\": 3"), "newer version")
+        assertInvalid(BackupCodec.encode(backup).replace("\"version\": 3", "\"version\": 4"), "newer version")
     }
 
     @Test
@@ -263,5 +263,71 @@ class BackupCodecTest {
     fun versionTwoFile_withoutChallengeTiers_isRefused() {
         val data = validData()
         assertInvalid(fileWithData(data.copy(progress = data.progress.copy(challenges = null))), "isn't a Steppy backup")
+    }
+
+    // Version 3: optional height
+
+    @Test
+    fun roundTrip_keepsTheHeight() {
+        val withHeight = backup.copy(settings = backup.settings.copy(heightCm = 172))
+
+        val restored = decodeValid(BackupCodec.encode(withHeight))
+
+        assertEquals(172, restored.settings.heightCm)
+    }
+
+    @Test
+    fun roundTrip_withoutHeight_restoresNoHeight() {
+        val restored = decodeValid(BackupCodec.encode(backup))
+
+        assertEquals(null, restored.settings.heightCm)
+    }
+
+    @Test
+    fun heightBounds_areAcceptedOnImport() {
+        val data = validData()
+
+        val heights = listOf(100, 250).map {
+            decodeValid(fileWithData(data.copy(settings = data.settings.copy(heightCm = it)))).settings.heightCm
+        }
+
+        assertEquals(listOf(100, 250), heights)
+    }
+
+    @Test
+    fun heightOutOfRange_isRefusedOnImport() {
+        val data = validData()
+
+        assertInvalid(fileWithData(data.copy(settings = data.settings.copy(heightCm = 99))), "height")
+        assertInvalid(fileWithData(data.copy(settings = data.settings.copy(heightCm = 251))), "height")
+        assertInvalid(fileWithData(data.copy(settings = data.settings.copy(heightCm = 0))), "height")
+        assertInvalid(fileWithData(data.copy(settings = data.settings.copy(heightCm = -170))), "height")
+    }
+
+    @Test
+    fun versionOneAndTwoFiles_restoreWithNoHeight() {
+        val data = validData()
+
+        val restoredVersions = listOf(1, 2).map { version ->
+            val file = if (version == 1) versionOneData() else data
+            decodeValid(fileWithData(file, version = version)).settings.heightCm
+        }
+
+        assertEquals(listOf(null, null), restoredVersions)
+    }
+
+    @Test
+    fun fileWithoutHeight_leavesTheHeightOutOfTheJson() {
+        // So the checksum of a version 1 or 2 file, written before the field existed, still matches
+        val compact = Json { encodeDefaults = true }.encodeToString(BackupDataDto.serializer(), validData())
+        val settingsKeys = Json.parseToJsonElement(compact).jsonObject.getValue("settings").jsonObject.keys
+
+        assertEquals(
+            setOf(
+                "onboarded", "username", "mascot", "mainGoal", "activityLevel",
+                "dailyGoal", "manualMode", "reminders"
+            ),
+            settingsKeys
+        )
     }
 }
