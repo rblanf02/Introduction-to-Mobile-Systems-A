@@ -1,7 +1,6 @@
 package com.steppy.app.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -10,7 +9,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
@@ -34,8 +32,7 @@ import com.steppy.app.ui.theme.*
 fun SteppyTopHeader(
     title: String,
     subtitle: String,
-    mascot: Mascot,
-    onNotificationClick: () -> Unit
+    mascot: Mascot
 ) {
     Row(
         modifier = Modifier
@@ -77,30 +74,6 @@ fun SteppyTopHeader(
                     color = SteppyTextGray
                 )
             }
-        }
-
-        Box(
-            modifier = Modifier
-                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                .clip(CircleShape)
-                .background(SteppyCardWhite)
-                .border(1.dp, SteppyDivider, CircleShape)
-                .clickable(
-                    role = Role.Button,
-                    onClickLabel = "Open reminders settings",
-                    onClick = onNotificationClick
-                )
-                .semantics(mergeDescendants = true) {
-                    contentDescription = "Reminders and notifications"
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Default.Notifications,
-                contentDescription = null,
-                tint = SteppyDarkNavy,
-                modifier = Modifier.size(22.dp)
-            )
         }
     }
 }

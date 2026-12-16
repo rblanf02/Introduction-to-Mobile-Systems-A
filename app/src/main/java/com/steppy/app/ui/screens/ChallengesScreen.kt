@@ -31,8 +31,7 @@ import java.util.Locale
 @Composable
 fun ChallengesScreen(
     uiState: SteppyUiState,
-    onActivateChallenge: (String) -> Unit,
-    onNotificationClick: () -> Unit
+    onActivateChallenge: (String) -> Unit
 ) {
     val activeChallenges = uiState.challenges.filter { it.isActive }
     val availableChallenges = Suggestions.orderChallenges(
@@ -51,8 +50,7 @@ fun ChallengesScreen(
         SteppyTopHeader(
             title = "Challenges",
             subtitle = uiState.dateLabel,
-            mascot = uiState.selectedMascot,
-            onNotificationClick = onNotificationClick
+            mascot = uiState.selectedMascot
         )
 
         Text(

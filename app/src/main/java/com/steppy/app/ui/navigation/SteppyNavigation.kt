@@ -87,28 +87,19 @@ fun SteppyApp(viewModel: SteppyViewModel,
                     TodayScreen(
                         uiState = uiState,
                         onAddSteps = viewModel::addSteps,
-                        onNotificationClick = {
-                            navController.navigate(BottomTab.PROFILE.route)
-                        },
                         sensorSection = sensorSection,
                         showManualEntry = showManualEntry
                     )
                 }
                 composable(BottomTab.PROGRESS.route) {
                     ProgressScreen(
-                        uiState = uiState,
-                        onNotificationClick = {
-                            navController.navigate(BottomTab.PROFILE.route)
-                        }
+                        uiState = uiState
                     )
                 }
                 composable(BottomTab.CHALLENGES.route) {
                     ChallengesScreen(
                         uiState = uiState,
-                        onActivateChallenge = viewModel::activateChallenge,
-                        onNotificationClick = {
-                            navController.navigate(BottomTab.PROFILE.route)
-                        }
+                        onActivateChallenge = viewModel::activateChallenge
                     )
                 }
                 composable(BottomTab.PROFILE.route) {

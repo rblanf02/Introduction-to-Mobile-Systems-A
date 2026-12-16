@@ -232,8 +232,7 @@ fun ProfileScreen(
         SteppyTopHeader(
             title = "Profile",
             subtitle = uiState.dateLabel,
-            mascot = uiState.selectedMascot,
-            onNotificationClick = { onToggleReminders(!uiState.remindersEnabled) }
+            mascot = uiState.selectedMascot
         )
 
         Card(

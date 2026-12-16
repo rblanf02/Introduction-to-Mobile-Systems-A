@@ -27,8 +27,7 @@ import java.util.Locale
 
 @Composable
 fun ProgressScreen(
-    uiState: SteppyUiState,
-    onNotificationClick: () -> Unit
+    uiState: SteppyUiState
 ) {
     val formatter = remember { NumberFormat.getIntegerInstance(Locale.getDefault()) }
 
@@ -43,8 +42,7 @@ fun ProgressScreen(
         SteppyTopHeader(
             title = "Your progress",
             subtitle = uiState.dateLabel,
-            mascot = uiState.selectedMascot,
-            onNotificationClick = onNotificationClick
+            mascot = uiState.selectedMascot
         )
 
         Card(

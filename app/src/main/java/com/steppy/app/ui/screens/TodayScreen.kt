@@ -32,7 +32,6 @@ import java.util.Locale
 fun TodayScreen(
     uiState: SteppyUiState,
     onAddSteps: (Int) -> Unit,
-    onNotificationClick: () -> Unit,
     sensorSection: @Composable () -> Unit = {},
     showManualEntry: Boolean = true
 ) {
@@ -57,8 +56,7 @@ fun TodayScreen(
         SteppyTopHeader(
             title = "Hello ${uiState.username}!",
             subtitle = uiState.dateLabel,
-            mascot = uiState.selectedMascot,
-            onNotificationClick = onNotificationClick
+            mascot = uiState.selectedMascot
         )
 
         sensorSection()
