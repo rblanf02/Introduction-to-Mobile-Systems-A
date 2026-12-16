@@ -6,6 +6,13 @@ plugins {
     alias(libs.plugins.androidx.room)
 }
 
+// Firebase config for the optional account and cloud backup. It is not in git: each developer
+// downloads app/google-services.json from the Firebase console. Without it the app builds and
+// runs without the cloud backup (the QR transfer and everything else still work).
+if (file("google-services.json").exists()) {
+    apply(plugin = libs.plugins.google.services.get().pluginId)
+}
+
 android {
     namespace = "com.steppy.app"
     compileSdk {
@@ -87,4 +94,8 @@ dependencies {
     implementation(libs.androidx.camera.camera2)
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
+
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.auth)
+    implementation(libs.firebase.firestore)
 }

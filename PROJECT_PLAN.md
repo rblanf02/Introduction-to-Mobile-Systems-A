@@ -88,7 +88,7 @@ This criterion is reused as the task in the Week 12 usability sessions.
 6. **Today** — today's steps vs. goal, estimated distance ("≈ 5.2 km"), current streak, hearts (streak freezes), weekly active days, XP and level.
 7. **Progress** — level/XP, active days, streak, weekly / 3-month / 6-month step chart.
 8. **Challenges** — active challenges with progress, available challenges to activate. Each challenge shows its tier (e.g. "10K Steps · Tier 2").
-9. **Profile** — change mascot, daily step goal, height (optional, for distance), reminder time, permissions, **account** (sign in / sign out / delete account), transfer to a new phone (QR code), backup / restore from file (JSON), help & support, delete my data.
+9. **Profile** — change mascot, daily step goal, reminder time, permissions, **account** (sign in / sign out / delete account), transfer to a new phone (QR code, no account), help & support, delete my data.
 
 **Feedback states**
 10. **Goal reached** — "Goal reached! 🔥 streak +1, +50 XP".
@@ -146,8 +146,8 @@ Added on 8 Dec 2026: adaptive challenges, estimated distance, optional accounts 
 
 **US5 — See how far I walked** *(added 8 Dec)*
 *As someone who sits most of the day, I want to see roughly how far I walked so that my steps feel concrete.*
-- Today shows an estimated distance next to the steps (e.g. "≈ 5.2 km"), clearly marked as an estimate.
-- Without a height, a default stride of 0.75 m is used; with a height in Profile, stride = 0.415 × height.
+- Today shows an estimated distance next to the steps (e.g. "3.8 km"), clearly marked as an estimate.
+- It uses a fixed step of 0.75 m (no height is asked for).
 
 **US6 — Keep my progress safe online** *(added 8 Dec, stretch)*
 *As a user who may change or lose my phone, I want to sign in and back up my progress online so that I don't lose my streak.*
@@ -164,7 +164,7 @@ Added on 8 Dec 2026: adaptive challenges, estimated distance, optional accounts 
 |---|---|
 | ViewModel / app state (W5) | `TodayViewModel` exposing `StateFlow<TodayUiState>` |
 | Local persistence (W6) | **Room** for daily records and challenges, **DataStore** for goal, nickname, main goal, mascot and settings |
-| Networking (W7) | Separate networking exercise (Walk Weather, see section 4). If the stretch goal ships, Steppy itself also uses the network for **optional sign-in and cloud backup**, with loading / error / offline states |
+| Networking (W7) | Separate networking exercise (Walk Weather, see section 4). With the stretch goal, Steppy itself also uses the network for **optional sign-in and cloud backup** |
 | Device capability (W8) | **Step counter sensor** (`TYPE_STEP_COUNTER`) + `ACTIVITY_RECOGNITION` permission |
 | Permission fallback (W8) | Permission denied / no sensor → **manual step entry** (days marked as "manual") |
 | Notifications (MVP) | Evening reminder: "1,200 steps left to keep your 12-day streak" — `POST_NOTIFICATIONS` on Android 13+; if denied, the app works normally without reminders |
@@ -176,10 +176,11 @@ Added on 8 Dec 2026: adaptive challenges, estimated distance, optional accounts 
 
 **Original decision (Weeks 4–9): Steppy runs completely locally**, with no backend and no `INTERNET` permission. The Week 7 requirement is covered by a **separate small networking exercise** (Walk Weather, in `:network-exercise`), as the course allows.
 
-**Updated 8 Dec 2026: local-first, with an optional cloud backup (stretch).**
+**Updated 8 Dec 2026: local-first, with an optional cloud backup (stretch, built).**
 - **The phone stays the source of truth.** Room and DataStore hold all data; every screen works without an account and without a connection.
-- **Signing in is optional.** A signed-in user's data is copied to the cloud as a backup; nothing else is sent.
-- **Airplane mode still changes nothing** for the user: uploads wait in WorkManager (network constraint) and run when the connection returns. Profile shows "Last backed up …".
+- **Signing in is optional** (Firebase Auth, email + password). A signed-in user's backup (the same content as the JSON file backup) is copied to Cloud Firestore; nothing else is sent. This is why the app now has the `INTERNET` permission.
+- **Airplane mode still changes nothing** for the user: uploads wait in WorkManager (network constraint) and run when the connection returns.
+- **QR transfer without an account** (Aitor, Dec 2026): *Transfer to a new phone* uploads the backup to Firestore (`transfers/{id}`, no sign-in) and shows a QR code with its link; the new phone downloads it. The copy can be read for 24 hours and is deleted once it is restored. It is the option for users who don't want an account.
 - The challenge catalogue (and the adaptive targets) stay **built into the app**, so challenges always work offline.
 - Sharing and the friend leaderboard stay out of scope: the cloud data is private to each user.
 - **If the cloud backup is not working end to end by the go/no-go date (§9), it is dropped**, the `INTERNET` permission is removed again, and the original decision stands.
@@ -192,12 +193,13 @@ Added on 8 Dec 2026: adaptive challenges, estimated distance, optional accounts 
 
 - Kotlin + Jetpack Compose
 - Navigation Compose
-- Room (daily records, challenges)
+- Room (daily records, progress baseline)
 - DataStore (goal, nickname, main goal, mascot, settings)
+- SharedPreferences (today's progress: steps, streak, XP, challenge tiers — see *Data model*)
 - WorkManager (periodic step snapshots, daily reminder)
 - kotlinx.serialization (backup file, QR payload)
-- ZXing `core` (QR generation) + Google Code Scanner (QR scanning)
-- *Stretch:* Firebase Authentication (email + password) and Cloud Firestore (cloud backup), Firestore region in the EU
+- ZXing `core` (QR generation and scanning)
+- *Stretch:* Firebase Authentication (email + password) and Cloud Firestore (cloud backup), Firestore region in the EU (`europe-central2`)
 - Manual dependency injection (no Hilt, to keep it simple)
 
 ### Architecture
@@ -255,7 +257,7 @@ Streak, hearts, XP, and level are **derived** rather than stored, to keep them c
 
 A new user has a baseline of all zeros (`asOf` = install date), so the logic is the same for new and transferred users. The baseline only becomes non-zero after a QR transfer, which sends a limited history window (see *Data backup and transfer*).
 
-**Schema changes for the 8 Dec features:** `UserChallenge` gains `tier`, `target` and `xpReward` (Room migration with a test; existing rows become tier 1 with the old fixed target). The optional height goes in DataStore with the other settings. The backup file and QR payload formats get a new `version` and must still read the previous version.
+**Where challenge state is kept (as built, Dec 2026):** the `user_challenges` table above still exists in Room, but it is **not** where the app keeps challenge progress. Each challenge's tier, whether it is active, and the target and XP fixed when it was activated are saved with today's progress (`SavedChallenge` in `LocalSteppyRepository`, SharedPreferences file `steppy_local_db`, together with today's steps, streak and the XP earned so far). So the adaptive challenges needed **no Room migration**: `UserChallenge` has no `tier`, `target` or `xpReward` column. Challenges saved before tiers existed are converted when read (completed → tier 2; active → tier 1 with its old fixed target and XP). The backup (`BackupCodec` format version 2 and later, used by the QR transfer and the cloud backup) carries the tiers, and version 1 backups are still read.
 
 ### Step sensor notes
 
@@ -270,87 +272,77 @@ A new user has a baseline of all zeros (`asOf` = install date), so the logic is 
 ### Gamification rules
 
 - **XP per day** = `steps / 100`, plus a **+50 bonus** if the goal is met.
-- **Challenge XP:** fixed reward per challenge (e.g. +100, +150, +250), awarded once on completion.
-- **Level** thresholds: 100, 250, 500, 1000, ... (or `level = floor(sqrt(totalXP / 50))`).
+- **Challenge XP:** a reward per challenge and tier (tier 1: +100 to +250), awarded once when that tier is completed. It grows with the tier and is capped at **5 × the tier-1 reward** (see *Adaptive challenges*).
+- **Level** = `floor(sqrt(totalXP / 50)) + 1`, so level 1 starts at 0 XP, level 2 at 50, level 3 at 200, level 4 at 450 (level *n* needs `(n − 1)² × 50` XP). In `XpCalculator`.
 - **Level rewards** (the presentation mentions "Next reward unlocked at Level 5"): *to confirm* — proposal: extra mascots or mascot outfits unlocked at levels 5 and 10. If not implemented, remove the "rewards/achievements" wording from the slides and the Today screen.
 - **Hearts (streak freezes):** earn 1 for every 7-day streak, holding at most 2. A missed day uses 1 heart instead of resetting the streak.
-- **Challenges:** step-based only (the app cannot detect separate "walks"); at most 3 active at once. Examples:
-  - *10K Steps Challenge* — reach 10,000 steps in one day (+100 XP)
-  - *7-Day Streak* — keep the streak for 7 days (+150 XP)
-  - *Weekend Walker* — walk 15,000 steps over Saturday and Sunday (+100 XP) *(reworded from "Complete 3 walks", which cannot be detected)*
-  - *50K This Week* — reach 50,000 steps in one week (+250 XP)
-  - *Morning Mover* — take 2,000 steps before noon (+120 XP), based on `stepsBeforeNoon` (accuracy ±15 minutes)
+- **Challenges:** step-based only (the app cannot detect separate "walks"); at most 3 active at once. The built-in catalogue (`ChallengeCatalogue`), with tier-1 values for a 10,000-step goal:
+  - *Big Day* (was *10K Steps Challenge*) — reach 13,000 steps in one day (+100 XP)
+  - *Streak Builder* (was *7-Day Streak*) — keep the streak for 7 days (+150 XP)
+  - *Weekend Walker* — walk 20,000 steps over Saturday and Sunday (+100 XP) *(reworded from "Complete 3 walks", which cannot be detected)*
+  - *Weekly Total* (was *50K This Week*) — reach 50,000 steps in one week (+250 XP)
+  - *Morning Mover* — take 2,500 steps before noon (+120 XP), based on `stepsBeforeNoon` (accuracy ±15 minutes)
+
+  The names no longer contain numbers, because the targets are calculated (see *Adaptive challenges*). The ids (`c1`–`c5`) did not change, so saved progress still matches.
+
+### Adaptive challenges
+
+Pure Kotlin in `domain/ChallengeTargets.kt`, with the per-challenge numbers in `ChallengeCatalogue`.
+
+- **Tier-1 target from the Setup options.** Step targets are a multiple of the daily goal, rounded to the nearest 500 steps, with a minimum:
+
+  | Challenge | Tier-1 target | Minimum | 3,000 goal | 6,000 goal | 10,000 goal |
+  |---|---|---|---|---|---|
+  | Big Day | 1.3 × goal | 1,000 | 4,000 | 8,000 | 13,000 |
+  | Weekend Walker | 2 × goal over Sat + Sun | 2,000 | 6,000 | 12,000 | 20,000 |
+  | Weekly Total | 5 × goal in a week | 5,000 | 15,000 | 30,000 | 50,000 |
+  | Morning Mover | 0.25 × goal before noon | 1,000 | 1,000 | 1,500 | 2,500 |
+
+  *Streak Builder* starts at a length set by the **activity level**: Just starting → 3 days, Somewhat active → 5, Very active → 7.
+- **Tiers that get harder.** Completing tier *n* awards its XP once and offers tier *n + 1*: step targets × 1.25 (rounded to 500), streak + 3 days, XP × 1.25 (rounded to 5).
+- **Caps.** A step target never goes above 3 × the daily goal per day it covers (Big Day 3 ×, Weekend Walker 6 ×, Weekly Total 21 ×; Morning Mover never more than the whole goal). XP stops growing at **5 × the tier-1 XP** (reached at tier 9), so challenges cannot outweigh daily XP.
+- **Fixed once active.** The target and XP are fixed when the challenge is activated, so a later goal change only moves the targets of challenges that are not active.
+- **Never easier after a bad week.** The tier only goes up after a completion; failing or ignoring a challenge never lowers it and never affects the streak.
+- The multipliers are a first guess, to tune after trying them on a phone and in the usability sessions.
 
   The numbers above are the tier-1 targets for a 10,000-step goal. From 8 Dec they are calculated (see *Adaptive challenges*).
 
-### Adaptive challenges (added 8 Dec)
+### Estimated distance
 
-Pure Kotlin in `domain/` (e.g. `ChallengeTargets`), unit-tested like `ChallengeEvaluator`.
-
-- **Starting target from the Setup options.** Each catalogue entry defines its target as a multiple of the daily goal, rounded to the nearest 500 steps, with a minimum. Example multipliers (to tune in testing):
-
-  | Challenge | Tier-1 target | 3,000 goal | 6,000 goal | 10,000 goal |
-  |---|---|---|---|---|
-  | Big Day (was *10K Steps*) | 1.3 × goal | 4,000 | 8,000 | 13,000 |
-  | Weekend Walker | 2 × goal over Sat + Sun | 6,000 | 12,000 | 20,000 |
-  | Weekly Total (was *50K This Week*) | 5 × goal in a week | 15,000 | 30,000 | 50,000 |
-  | Morning Mover | 0.25 × goal before noon | 1,000 (min) | 1,500 | 2,500 |
-  | Streak | days in a row | 3 days | 5 days | 7 days |
-
-  The streak challenge's starting length follows the **activity level** (Just starting → 3, Somewhat active → 5, Very active → 7).
-- **Order** still follows the main goal (`Suggestions`, D4).
-- **Tiers that get harder.** Completing tier *n* unlocks tier *n + 1*: step targets × 1.25 (rounded to 500), streak length + 3 days, XP + 25%. Tiers have no upper limit, but each tier's target is never above 3 × the current daily goal per day, so it stays achievable.
-- **Fixed once active.** Target and XP are saved in `UserChallenge` when the challenge is activated (US4).
-- **Not harder after a bad week.** The difficulty only goes up after a completion; failing or ignoring a challenge never lowers the tier or affects the streak (same rule as before).
-- Unit tests: targets for each preset, rounding and minimums, tier progression, XP awarded once per tier, a goal change does not move an active target, migration of old completed challenges.
-
-### Estimated distance (added 8 Dec)
-
-- `distanceKm = steps × strideMeters / 1000`, shown as "≈ 5.2 km" (one decimal, same number format everywhere).
-- `strideMeters = 0.415 × heightCm / 100` if the user entered a height in Profile, otherwise **0.75 m**.
+- Today and Progress show an estimate, not a measurement: **distance = steps × 0.75 m** (a typical adult step), shown as "3.8 km" (one decimal). Pure function in `domain/Distance.kt`.
+- No height is asked for (decided 16 Dec: the optional height setting from X5 was dropped in favour of the fixed step, to keep less personal data).
 - It is display only: goals, streak, XP and challenges are still in steps. No GPS and no location permission.
-- TalkBack reads it as "about 5.2 kilometres" (AR2).
 
 ### Data backup and transfer
 
-Since there is no server, data must be moved to a new phone manually. There are two options:
+There are two ways to move progress to a new phone. Both send the same `BackupCodec` JSON (settings, progress, challenge tiers and the full step history), validate it on the new phone and ask "Replace your current progress?" before anything is replaced.
 
-| | QR code transfer | JSON file backup |
+| | QR transfer | Cloud backup |
 |---|---|---|
+| Account | None | Email + password (optional) |
 | Use case | Old and new phone side by side | Old phone lost/broken, reinstall, long-term backup |
-| History | Last **6 months** of daily steps | Full history |
-| Streak, XP, level, hearts, active challenges | ✅ Kept exactly | ✅ Kept exactly |
-| Needs | Both phones working | A saved file (e.g. in Google Drive) |
+| Copy online | 24 hours, deleted once restored | Until the user deletes it |
+| Needs | Both phones working, a connection | A connection when backing up and restoring |
 
-**1. QR code transfer (MVP)**
-- Old phone: *Profile → Transfer to a new phone* shows **one** QR code.
-- New phone: *Welcome → I already use Steppy*, or *Profile → Scan transfer code*, opens the scanner.
-- **Payload** (compact JSON → Deflate → Base64):
-  - format `version` and a checksum
-  - a `ProgressBaseline` calculated on the old phone for the first day of the window (XP, streak, hearts and active days *before* that day)
-  - the last ~183 days of `{ steps, goal }` (goal stored as change points, not per day), **including today's partial steps**
-  - active challenges (0–3) with their activation dates
-  - IDs of **completed** challenges, so one-time challenges are not offered again
-  - settings: username, main goal, mascot, daily goal, reminder time
-- **Size target:** ≤ ~1 KB, so it fits in a single, easy-to-scan QR code (the maximum is ~2.9 KB, but very dense codes are hard to scan from a screen). *To be verified with 6 months of test data in Week 10*; if it does not fit, reduce the window to 3 months.
-- **After a transfer**, the Progress chart shows "History before \<date\> was not transferred" instead of empty bars that would look like zero steps.
-- **Scanning:** Google Code Scanner (Play services) opens its own camera UI, so the app **does not need the `CAMERA` permission**. If Play services are unavailable, the user is directed to the JSON file option.
-- **Generating:** ZXing `core` renders the QR bitmap locally. No network is involved at any point.
-
-**2. JSON file backup / restore (MVP)**
-- *Profile → Backup to file* saves a JSON file with the **full history** using the system file picker (Storage Access Framework — no storage permission needed).
-- *Profile → Restore from file* restores it.
-- Works even when the old phone is lost or broken, as long as the file was saved.
+**1. QR transfer, no account (built by Aitor, Dec 2026)**
+- Old phone: *Profile → Transfer to a new phone* uploads the backup to Firestore (`transfers/{id}`, a long random id) through `FirestoreTransferService` and shows a QR code with its link.
+- New phone: scanning the code (ZXing; a picture of the code also works through `QrImageDecoder`) downloads the backup, validates it and asks before replacing anything. The server copy is deleted once the restore is confirmed.
+- Security rules: a transfer can only be read by its id and only for 24 hours; it can't be listed or changed. The payload is capped at 500,000 characters.
+- The earlier offline QR code (`SessionQrCodec`, 6 months in one code) and the JSON file backup were removed from the app in December.
 
 **3. Cloud backup with an account (added 8 Dec, stretch)**
-- *Profile → Sign in* (Firebase Auth, email + password). Optional; no feature needs it.
-- **What is uploaded:** the same content as the JSON backup (`BackupCodec`), stored in Firestore at `users/{uid}`. Security rules allow each user to read and write only their own document.
-- **When:** a WorkManager job with a network constraint uploads after each day closes and after settings change, and can be triggered with "Back up now". Profile shows "Last backed up …" or "Waiting for connection".
-- **Restoring:** after signing in on a phone that already has progress, or from *Welcome → I already use Steppy*, the app downloads the backup, validates it and asks "Replace your current progress?", exactly like a file restore.
+- Optional Firebase Auth account (email + password, `AccountRepository`); no feature needs it. **Profile → Cloud backup (optional)** explains what is uploaded and why, then offers *Sign in / create account* (an email + password dialog with a masked password; its buttons are enabled once `CloudCredentials` accepts the fields, the same rules the account repository checks again; errors show in the banner). Signed in, it shows the account email, *Back up now*, *Restore from cloud*, *Sign out* and *Delete account* (behind a confirmation that the cloud copy is deleted too), with a progress bar while a cloud call runs.
+- **What is uploaded:** the same content as the JSON backup (`BackupCodec` JSON with settings, progress and the full history), stored in Firestore at `users/{uid}` with exactly four fields: `uid`, `backupJson`, `formatVersion` (the `BackupCodec` version) and `updatedAt` (server time).
+- **Validation:** `CloudBackupRepository` checks the JSON with `BackupCodec.decode` before uploading and again after downloading, so a damaged or edited cloud copy is refused before anything uses it. Uploads are capped at 900,000 characters, under Firestore's 1 MiB document limit.
+- **When:** `CloudBackupWorker`, a one-time WorkManager job with a `CONNECTED` network constraint (like `StepSnapshotWorker`), builds the backup from the saved data and uploads it; a newer request replaces a waiting one. Signed out, or before onboarding is finished, it sends nothing (so a fresh install never overwrites a good cloud copy with empty data). No connection or a busy server → retry with backoff. It is enqueued automatically each time the app goes to the background while signed in (`MainActivity.onStop`), and by *Back up now*; signing out cancels a waiting upload. A "Last backed up …" line in Profile is planned.
+- **New phone first:** no upload runs for an account until this phone has offered that account's cloud backup for restore. After sign-in (or at app start, if a check failed offline) the app downloads it: a valid backup opens the same "Replace your current progress?" confirmation as a file restore, over whichever screen is open (onboarding included); restoring or declining it allows uploads. No backup, or one that can't be read (the reason is shown), allows uploads straight away. The account this was decided for is stored on the phone (`CloudRestoreCheckStore`, SharedPreferences `steppy_cloud`) and checked by the uploader itself, so a waiting job can't bypass it. It is device state, not in the file backup, and is cleared on sign-out and by "Delete my data".
+- **Local copy:** Firestore runs with an in-memory cache only, so it keeps no second copy of the step history on the phone that "Delete my data" would miss. A download always reads from the server.
+- **Security rules** (`firestore.rules`): each signed-in user can read, write and delete only their own document; the fields, types and sizes above are enforced; everything else is denied.
+- **Restoring:** *Restore from cloud* downloads the backup (always from the server) and uses the same validation, confirmation and error messages as a file restore. No backup, an invalid one, no connection or being signed out each show a message and change nothing.
+- **Deleting:** "Delete my data" deletes the local data at once and, when signed in, the cloud document too. Deleting in the cloud needs a connection: offline the local data is still deleted, the message says the cloud copy is still there, and the next check offers it again until "Delete my data" is repeated online. "Delete account" deletes the Firestore document first, then the Firebase account; offline nothing is deleted. If Firebase asks for a recent sign-in, the document is already gone, the user is signed out and asked to sign in again and repeat it. Signing out keeps all data on the phone. The `CloudBackupService` holds these rules; the Profile buttons above only call it.
 - **Conflicts:** no live sync between two phones. The cloud copy is a backup; restoring replaces local data, after confirmation.
-- **Sign out** keeps the local data on the phone. **Delete account** deletes the Firestore document and the Firebase account (after confirmation), and "Delete my data" also offers it when signed in.
 
-**All imports** validate the data first (version, checksum, value ranges); invalid, corrupted or empty data shows an error and leaves existing data unchanged. They always ask for confirmation ("This will replace your current progress") before overwriting.
+**Both imports** validate the data first (version, checksum, value ranges); invalid, corrupted or empty data shows an error and leaves existing data unchanged. They always ask for confirmation ("This will replace your current progress") before overwriting.
 
 ### Edge cases to test
 
@@ -369,13 +361,13 @@ Since there is no server, data must be moved to a new phone manually. There are 
 - QR transfer on a day with partial steps (today's steps are kept)
 - QR import with wrong version or checksum, or a non-Steppy QR code
 - 6 months of realistic test data fits in one QR code (size check)
-- Completed one-time challenge is not offered again after transfer
+- A completed challenge is offered at its next tier after transfer, not at tier 1
 - Notification permission denied → app works without reminders
 - Adaptive targets for each preset (3,000 / 6,000 / 10,000 / 15,000) and the minimums
 - Daily goal changed while a challenge is active → its target does not move
 - Completing tier 1 unlocks tier 2 with a higher target; XP awarded once per tier
 - Old install with completed challenges → migrated to tier 1 completed, tier 2 available
-- Distance with and without a height; 0 steps shows "0.0 km"
+- Distance: 0 steps shows "0.0 km"; 5,000 steps shows "3.8 km"
 - *Stretch:* airplane mode while signed in → app works, backup waits, uploads after reconnecting
 - *Stretch:* sign in on a new phone → restore asks for confirmation; wrong password and no connection show clear errors
 - *Stretch:* delete account removes the cloud data; sign out keeps local data
@@ -402,15 +394,15 @@ Additional check (mentioned on the "Mobile for Social Good" slide):
 
 ## 7. Privacy
 
-- Data collected: daily step counts (total and before noon), goal, username, main goal, activity level, mascot choice, reminder time, challenge progress, height (optional, added 8 Dec, only for the distance estimate).
-- No full names, location, weight, or other health data. An email address is collected **only if the user creates an account** (stretch).
-- All data is stored locally (Room/DataStore). Without an account, the app sends nothing over the network.
-- **With an account (stretch):** the user's data is copied to Firestore in an EU region, readable only by that user (security rules). Step history is health-related personal data under the GDPR, so: sign-in is optional, the sign-in screen says exactly what is uploaded and why before the account is created, the data is used for nothing else, and "Delete account" removes it from the server.
-- Permissions: `ACTIVITY_RECOGNITION`, `POST_NOTIFICATIONS`, `CAMERA` (QR scanner, added in commit `1aff4ed`), and `INTERNET` only if the cloud backup ships.
-- "Backup to file" saves the user's data to a file they choose; nothing is uploaded by the app.
-- "Restore from file" and QR import validate the data first and ask for confirmation before replacing existing data.
-- The QR transfer code contains the user's last 6 months of steps and their progress: it is only shown after the user taps "Transfer", with a note to scan it only with their own phone.
-- A "Delete my data" option in Profile removes all local data (and offers to delete the account and cloud data when signed in).
+- Data collected: daily step counts (total and before noon), goal, username, main goal, activity level, mascot choice, reminder time, challenge progress.
+- No full names, location, weight, or other health data in the MVP.
+- An email address is collected **only if the user creates an account** (stretch).
+- All data is stored locally (Room/DataStore). Without an account, the app sends data over the network only when the user starts a QR transfer.
+- **With an account (stretch):** the user's backup (settings, progress and full step history, the same content as the QR transfer) is copied to Firestore at `users/{uid}` in an EU region (`europe-central2`), readable only by that user (security rules). Step history is health-related personal data under the GDPR, so: sign-in is optional, the sign-in area in Profile says exactly what is uploaded and why before the account is created, the data is used for nothing else, Firestore keeps no copy on the phone (in-memory cache only), and "Delete account" removes it from the server ("Delete my data" also deletes the cloud copy when signed in; both need a connection and say so when offline). No upload replaces an account's cloud backup on a new phone before the user was offered to restore it.
+- Permissions: `ACTIVITY_RECOGNITION`, `POST_NOTIFICATIONS`, `CAMERA` (QR scanner), and `INTERNET` (only used for the QR transfer and the optional account and cloud backup).
+- The QR transfer and the cloud restore validate the data first and ask for confirmation before replacing existing data.
+- The QR transfer uploads the user's full backup without an account: the QR code holds only a long random link, the copy can be read for 24 hours (`firestore.rules`) and is deleted once restored.
+- A "Delete my data" option in Profile removes all local data and, when signed in, the cloud backup.
 - Demonstration data uses fictional usernames and is labelled as test data.
 - If weight/BMI are added later, they count as sensitive health data and must be optional, stored only locally, and included in the deletion option.
 

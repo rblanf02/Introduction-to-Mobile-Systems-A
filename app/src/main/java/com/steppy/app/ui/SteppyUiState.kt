@@ -1,12 +1,15 @@
 package com.steppy.app.ui
 
+import com.steppy.app.data.cloud.CloudAccount
 import com.steppy.app.data.repository.ProgressSnapshot
+import com.steppy.app.data.repository.SavedChallenge
 import com.steppy.app.data.settings.UserSettings
 import com.steppy.app.domain.ActivityLevel
 import com.steppy.app.domain.ChallengeCatalogue
 import com.steppy.app.domain.ChallengeDefinition
 import com.steppy.app.domain.ChallengeProgressInputs
 import com.steppy.app.domain.ChallengeState
+import com.steppy.app.domain.ChallengeTargets
 import com.steppy.app.domain.DayProgress
 import com.steppy.app.domain.Distance
 import com.steppy.app.domain.LevelProgress
@@ -26,24 +29,46 @@ enum class Mascot(val displayName: String, val emoji: String) {
     IGUANA("Iguana", "🦎")
 }
 
-/** A catalogue challenge plus the user's progress on it. */
+/**
+ * A catalogue challenge at the user's current tier, plus their progress on it.
+ * [target] and [xpReward] follow the daily goal while the challenge is available, and stay fixed
+ * once it is activated (PROJECT_PLAN §5 "Adaptive challenges").
+ */
 data class ChallengeUiItem(
     val definition: ChallengeDefinition,
+    val tier: Int = 1,
+    val target: Int,
+    val xpReward: Int,
     val currentProgress: Int = 0,
     val isActive: Boolean = false,
+    /** Only true between the evaluation that completes it and [withChallengeTiers]. */
     val isCompleted: Boolean = false
 ) {
     val id: String get() = definition.id
     val title: String get() = definition.title
-    val description: String get() = definition.description
-    val xpReward: Int get() = definition.xpReward
-    val targetProgress: Int get() = definition.target
+    val description: String get() = definition.description(target)
+    val targetProgress: Int get() = target
     val unit: String get() = definition.unit
 
     val progressFraction: Float
         get() = if (targetProgress > 0) {
             (currentProgress.toFloat() / targetProgress).coerceIn(0f, 1f)
         } else 0f
+
+    companion object {
+        /** [definition] at [tier], with the target and XP for [dailyGoal] and [level]. */
+        fun forTier(
+            definition: ChallengeDefinition,
+            tier: Int,
+            dailyGoal: Int,
+            level: ActivityLevel
+        ) = ChallengeUiItem(
+            definition = definition,
+            tier = tier,
+            target = ChallengeTargets.target(definition, dailyGoal, level, tier),
+            xpReward = ChallengeTargets.xpReward(definition, tier)
+        )
+    }
 }
 
 fun ChallengeUiItem.toChallengeState(): ChallengeState = ChallengeState(
@@ -61,12 +86,28 @@ fun List<ChallengeUiItem>.withChallengeStates(states: List<ChallengeState>): Lis
     return map { item ->
         val state = byId[item.id] ?: return@map item
         item.copy(
-            currentProgress = state.progress,
+            currentProgress = state.progress.coerceIn(0, item.targetProgress),
             isActive = state.isActive,
             isCompleted = state.isCompleted
         )
     }
 }
+
+/**
+ * Moves every completed challenge to its next tier (available again, with a harder target),
+ * and works out the targets of the available challenges from the current goal and activity level.
+ * Active challenges keep the target they were activated with.
+ */
+fun SteppyUiState.withChallengeTiers(): SteppyUiState = copy(
+    challenges = challenges.map { item ->
+        when {
+            item.isCompleted -> ChallengeUiItem.forTier(item.definition, item.tier + 1, dailyGoal, activityLevel)
+            item.isActive -> item
+            else -> ChallengeUiItem.forTier(item.definition, item.tier, dailyGoal, activityLevel)
+                .let { it.copy(currentProgress = item.currentProgress.coerceAtMost(it.targetProgress)) }
+        }
+    }
+)
 
 /** One day of this week in the Progress chart. */
 data class DayBarUi(
@@ -125,7 +166,7 @@ data class SteppyUiState(
     val isManualMode: Boolean = false,
     val remindersEnabled: Boolean = true,
     val statusBannerMessage: String? = null,
-    val challenges: List<ChallengeUiItem> = catalogueChallenges()
+    val challenges: List<ChallengeUiItem> = catalogueChallenges(dailyGoal, activityLevel)
 ) {
     val dateLabel: String
         get() = todayDate?.format(DATE_LABEL_FORMAT) ?: ""
@@ -221,7 +262,7 @@ fun SteppyUiState.withSettings(settings: UserSettings): SteppyUiState = copy(
     dailyGoal = settings.dailyGoal,
     isManualMode = settings.isManualMode,
     remindersEnabled = settings.remindersEnabled
-)
+).withChallengeTiers()
 
 /** The part of the state kept in [com.steppy.app.data.repository.SteppyRepository]. */
 fun SteppyUiState.progressSnapshot(): ProgressSnapshot = ProgressSnapshot(
@@ -229,8 +270,9 @@ fun SteppyUiState.progressSnapshot(): ProgressSnapshot = ProgressSnapshot(
     todaySteps = todaySteps,
     streak = currentStreak,
     baseXp = baseXP,
-    activeChallengeIds = challenges.filter { it.isActive }.map { it.id }.toSet(),
-    completedChallengeIds = challenges.filter { it.isCompleted }.map { it.id }.toSet()
+    challenges = withChallengeTiers().challenges
+        .filter { it.isActive || it.tier > 1 }
+        .map { SavedChallenge(it.id, it.tier, it.isActive, it.targetProgress, it.xpReward) }
 )
 
 /** Replaces today's progress and rebuilds the challenges from the catalogue. */
@@ -243,13 +285,15 @@ fun SteppyUiState.withProgress(progress: ProgressSnapshot): SteppyUiState {
         // Read from the restored history right after
         stepsBeforeNoon = 0
     )
-    val challenges = catalogueChallenges(inputs).map { item ->
-        val completed = item.id in progress.completedChallengeIds
-        item.copy(
-            isActive = item.id in progress.activeChallengeIds,
-            isCompleted = completed,
-            currentProgress = if (completed) item.targetProgress else item.currentProgress
-        )
+    val saved = progress.challenges.associateBy { it.id }
+    val challenges = ChallengeCatalogue.ALL.map { definition ->
+        val entry = saved[definition.id]
+        val atTier = ChallengeUiItem.forTier(definition, entry?.tier ?: 1, dailyGoal, activityLevel)
+        // An active challenge keeps the target and XP it was activated with
+        val item = if (entry?.isActive == true) {
+            atTier.copy(isActive = true, target = entry.target, xpReward = entry.xpReward)
+        } else atTier
+        item.copy(currentProgress = ChallengeCatalogue.progress(definition, inputs).coerceAtMost(item.targetProgress))
     }
     return copy(
         todayDate = progress.todayDate,
@@ -291,14 +335,20 @@ fun weekBars(
     return bars
 }
 
+/** Every catalogue challenge at tier 1, not active, with no progress. */
+fun catalogueChallenges(dailyGoal: Int, level: ActivityLevel): List<ChallengeUiItem> =
+    ChallengeCatalogue.ALL.map { ChallengeUiItem.forTier(it, tier = 1, dailyGoal, level) }
+
 /**
- * Every catalogue challenge, not active, with progress from [inputs]
- * (or 0 when [inputs] is null).
+ * The optional account and cloud backup, for the Profile screen
+ * (PROJECT_PLAN §5 "Cloud backup with an account").
+ *
+ * @param isAvailable false when the app runs without cloud services (then nothing is offered)
+ * @param account the signed-in user, or null when signed out
+ * @param isBusy true while signing in, downloading or deleting, so buttons can wait
  */
-fun catalogueChallenges(inputs: ChallengeProgressInputs? = null): List<ChallengeUiItem> =
-    ChallengeCatalogue.ALL.map { definition ->
-        ChallengeUiItem(
-            definition = definition,
-            currentProgress = inputs?.let { ChallengeCatalogue.progress(definition, it) } ?: 0
-        )
-    }
+data class CloudBackupUiState(
+    val isAvailable: Boolean = false,
+    val account: CloudAccount? = null,
+    val isBusy: Boolean = false
+)

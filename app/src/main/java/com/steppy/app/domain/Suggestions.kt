@@ -1,6 +1,9 @@
 package com.steppy.app.domain
 
-/** Suggestions based on what the user told us in Setup. They never change any rule. */
+/**
+ * Suggestions based on what the user told us in Setup. They never change any rule;
+ * challenge difficulty is set by [ChallengeTargets].
+ */
 object Suggestions {
 
     /** The daily goal presets offered in Setup and Profile. */
@@ -16,15 +19,15 @@ object Suggestions {
     /** Challenge ids shown first for each main goal, in this order. */
     private fun firstChallengeIds(mainGoal: MainMotivation): List<String> = when (mainGoal) {
         MainMotivation.MOVE_MORE -> listOf(
-            ChallengeCatalogue.TEN_K_STEPS,
-            ChallengeCatalogue.FIFTY_K_WEEK,
+            ChallengeCatalogue.BIG_DAY,
+            ChallengeCatalogue.WEEKLY_TOTAL,
             ChallengeCatalogue.WEEKEND_WALKER
         )
-        MainMotivation.BUILD_STREAK -> listOf(ChallengeCatalogue.SEVEN_DAY_STREAK)
+        MainMotivation.BUILD_STREAK -> listOf(ChallengeCatalogue.STREAK_BUILDER)
         // Everyday habits
         MainMotivation.STAY_HEALTHY -> listOf(
             ChallengeCatalogue.MORNING_MOVER,
-            ChallengeCatalogue.TEN_K_STEPS
+            ChallengeCatalogue.BIG_DAY
         )
     }
 

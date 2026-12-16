@@ -2,6 +2,15 @@ package com.steppy.app.di
 
 import android.app.Activity
 import android.content.Context
+import com.google.firebase.FirebaseApp
+import com.steppy.app.data.cloud.AccountRepository
+import com.steppy.app.data.cloud.CloudBackupRepository
+import com.steppy.app.data.cloud.CloudBackupService
+import com.steppy.app.data.cloud.CloudBackupUploader
+import com.steppy.app.data.cloud.FirebaseAccountRepository
+import com.steppy.app.data.cloud.FirestoreBackupDocumentStore
+import com.steppy.app.data.cloud.FirestoreCloudBackupRepository
+import com.steppy.app.data.cloud.SharedPreferencesCloudRestoreCheckStore
 import com.steppy.app.data.local.SteppyDatabase
 import com.steppy.app.data.repository.DailyHistoryRepository
 import com.steppy.app.data.repository.LocalSteppyRepository
@@ -21,6 +30,7 @@ import com.steppy.app.platform.debug.DebugFlags
 import com.steppy.app.platform.debug.SimulatedStepCounter
 import com.steppy.app.platform.sensor.StepCounterSource
 import com.steppy.app.platform.sensor.StepSensorDataSource
+import com.steppy.app.platform.work.CloudBackupWorker
 
 /**
  * Manual dependency injection: creates every app-wide dependency once.
@@ -40,6 +50,49 @@ class AppContainer(context: Context) {
     val database: SteppyDatabase by lazy { SteppyDatabase.build(appContext) }
 
     val dailyHistoryRepository: DailyHistoryRepository by lazy { RoomDailyHistoryRepository(database) }
+
+    /** Optional Firebase Auth account (email/password). Created lazily on first use. */
+    val accountRepository: AccountRepository by lazy { FirebaseAccountRepository() }
+
+    /** Optional Cloud Firestore backup at `users/{uid}`. Created lazily on first use. */
+    val cloudBackupRepository: CloudBackupRepository by lazy {
+        FirestoreCloudBackupRepository(FirestoreBackupDocumentStore.create())
+    }
+
+    /** For which account the cloud backup was already offered for restore on this phone. */
+    private val cloudRestoreCheck = SharedPreferencesCloudRestoreCheckStore(appContext)
+
+    /** Builds the backup from the saved data and uploads it; run by the cloud backup worker. */
+    val cloudBackupUploader: CloudBackupUploader by lazy {
+        CloudBackupUploader(
+            accountRepository = accountRepository,
+            cloudBackupRepository = cloudBackupRepository,
+            settingsRepository = settingsRepository,
+            steppyRepository = steppyRepository,
+            historyRepository = dailyHistoryRepository,
+            restoreCheck = cloudRestoreCheck
+        )
+    }
+
+    /**
+     * True when the build had `app/google-services.json`, so Firebase was set up at start-up.
+     * Without it the app still builds and runs, only without the optional account and cloud backup.
+     */
+    val isCloudAvailable: Boolean by lazy { FirebaseApp.getApps(appContext).isNotEmpty() }
+
+    /**
+     * Sign-in, cloud restore, upload scheduling and cloud deletion, used by the ViewModel.
+     * Null when Firebase is not set up ([isCloudAvailable]); Profile then hides the cloud card.
+     */
+    val cloudBackupService: CloudBackupService? by lazy {
+        if (!isCloudAvailable) return@lazy null
+        CloudBackupService(
+            accounts = accountRepository,
+            backups = cloudBackupRepository,
+            restoreCheck = cloudRestoreCheck,
+            uploads = CloudBackupWorker.Scheduler(appContext)
+        )
+    }
 
     val platformPreferences: PlatformPreferences = PlatformPreferences(appContext)
 
