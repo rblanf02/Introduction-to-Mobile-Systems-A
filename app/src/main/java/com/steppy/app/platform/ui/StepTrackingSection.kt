@@ -69,15 +69,12 @@ fun StepTrackingSection (stepRepository: StepRepository, preferences: PlatformPr
         }
 
         is StepTrackingState.Tracking -> {
+            // The real sensor works: nothing to tell the user, Today already shows the steps
             if (simulatedCounter != null) {
                 StepTrackingCard(
                     text = "SIMULATED step sensor (demo only, not real data): ${currentState.todaySteps} simulated steps today.",
                     buttonText = "+500 steps (SIMULATED)",
                     onButtonClick = { simulatedCounter.addSteps(500) }
-                )
-            } else {
-                StepTrackingCard(
-                    text = "Step sensor active: ${currentState.todaySteps} steps counted by the phone today."
                 )
             }
         }
