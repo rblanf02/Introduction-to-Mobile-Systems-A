@@ -59,6 +59,7 @@ fun ProfileScreen(
     var showEditProfileDialog by remember { mutableStateOf(false) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
     var showHelpDialog by remember { mutableStateOf(false) }
+    var showDeleteDialog by remember { mutableStateOf(false) }
     val formatter = remember { NumberFormat.getIntegerInstance(Locale.getDefault()) }
     var showQrScannerDialog by remember { mutableStateOf(false) }
 
@@ -133,13 +134,46 @@ fun ProfileScreen(
         )
     }
 
+    if (showDeleteDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteDialog = false },
+            title = { Text("Delete all your data?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Your steps, streak, XP, challenges and settings are erased from this phone, " +
+                        "and Steppy starts again from the welcome screen. This can't be undone."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteDialog = false
+                        onResetAllData()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = SteppyErrorRed),
+                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showDeleteDialog = false },
+                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     if (showPrivacyDialog) {
         AlertDialog(
             onDismissRequest = { showPrivacyDialog = false },
             title = { Text("Privacy & Data Control", fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    "Steppy stores your daily steps, goal, and mascot locally on your device. No weight, BMI, GPS location, or personal accounts are collected.\n\nYou can permanently erase all your local progress at any time."
+                    "Steppy keeps your daily steps, goal, and mascot on this phone. No weight, BMI, GPS location, or personal accounts are collected.\n\nYour data only leaves the phone when you use \"Transfer to a new phone\": a copy is stored online until the new phone downloads it, and the code stops working after 24 hours.\n\nYou can permanently erase all your progress at any time."
                 )
             },
             confirmButton = {
@@ -250,13 +284,6 @@ fun ProfileScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column {
-                SettingsRow(
-                    title = "Language",
-                    trailingText = uiState.language,
-                    onClick = { }
-                )
-                HorizontalDivider(color = SteppyDivider)
-
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -347,7 +374,7 @@ fun ProfileScreen(
         Spacer(modifier = Modifier.height(8.dp))
 
         Button(
-            onClick = onResetAllData,
+            onClick = { showDeleteDialog = true },
             shape = RoundedCornerShape(16.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = SteppyMintLight,
@@ -357,7 +384,7 @@ fun ProfileScreen(
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = 54.dp)
         ) {
-            Text("Log out / Reset app", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text("Delete all my data", fontSize = 16.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
