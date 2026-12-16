@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Optional account sign-in and cloud backup (PROJECT_PLAN §7) -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
     <!-- Daily reminder (Android 13+ asks the user); the app works the same without it -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

@@ -33,20 +33,20 @@ import java.time.LocalTime
 @OptIn(ExperimentalCoroutinesApi::class)
 class SteppyViewModelBackupTest {
 
-    private class FakeProgress(var saved: SteppyUiState = SteppyUiState()) : SteppyRepository {
+    internal class FakeProgress(var saved: SteppyUiState = SteppyUiState()) : SteppyRepository {
         override fun loadInitialState(): SteppyUiState = saved
         override fun saveState(state: SteppyUiState) { saved = state }
         override fun clearAllData() { saved = SteppyUiState() }
     }
 
-    private class FakeSettingsRepository(var settings: UserSettings = UserSettings()) : SettingsRepository {
+    internal class FakeSettingsRepository(var settings: UserSettings = UserSettings()) : SettingsRepository {
         override suspend fun load() = settings
         override suspend fun save(settings: UserSettings) { this.settings = settings }
         override suspend fun clear() { settings = UserSettings() }
     }
 
     /** Keeps a full [HistoryData], like the Room tables. */
-    private class FakeHistory(var data: HistoryData = HistoryData(null, emptyList(), emptyList())) :
+    internal class FakeHistory(var data: HistoryData = HistoryData(null, emptyList(), emptyList())) :
         DailyHistoryRepository {
         override suspend fun saveDay(
             date: LocalDate,
