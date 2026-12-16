@@ -116,7 +116,7 @@ class FirebaseAccountRepository(
 
         internal fun mapAuthError(error: FirebaseException): String = when (error) {
             is FirebaseNetworkException -> "No internet connection. Try again when you're back online."
-            is FirebaseAuthWeakPasswordException -> "Choose a stronger password (at least 6 characters)."
+            is FirebaseAuthWeakPasswordException -> "Choose a stronger password (at least ${CloudCredentials.MIN_PASSWORD_LENGTH} characters)."
             is FirebaseAuthUserCollisionException -> "An account with this email already exists."
             is FirebaseAuthInvalidCredentialsException -> "Incorrect email or password."
             is FirebaseAuthInvalidUserException -> "No account was found for this email."

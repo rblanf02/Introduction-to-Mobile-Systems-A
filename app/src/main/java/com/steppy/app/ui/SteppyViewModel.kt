@@ -467,9 +467,10 @@ class SteppyViewModel(
     }
 
     /**
-     * Deletes all local data. Signed in, the cloud backup is deleted too; that needs a
-     * connection, so offline the local data is still deleted at once and the message says the
-     * cloud copy is still there and to try again online.
+     * Deletes all local data. Signed in, the cloud backup is deleted too and the user stays
+     * signed in (signing out is a separate choice). Deleting in the cloud needs a connection:
+     * offline the local data is still deleted at once, and a background job deletes the cloud
+     * copy as soon as the phone is online; it is never offered for restore in the meantime.
      */
     fun resetAllData() {
         repository.clearAllData()
@@ -640,6 +641,9 @@ class SteppyViewModel(
     private fun observeCloudAccount() {
         val cloud = cloud ?: return
         viewModelScope.launch {
+            cloud.lastBackedUpAt().collect { time -> _cloudState.update { it.copy(lastBackedUpAt = time) } }
+        }
+        viewModelScope.launch {
             cloud.currentAccount.collect { account ->
                 _cloudState.update { it.copy(account = account) }
                 if (account != null && !cloud.isRestoreDecided(account.uid)) {
@@ -695,15 +699,25 @@ class SteppyViewModel(
     /** Signs in; a cloud backup this phone hasn't offered yet is then offered for restore. */
     fun signIn(email: String, password: String) = authenticate { it.signIn(email, password) }
 
+    /**
+     * Runs a sign-in or sign-up. A failure is shown in the sign-in dialog ([CloudBackupUiState.signInError]),
+     * which stays open with what the user typed, so they can correct it and try again.
+     */
     private fun authenticate(action: suspend (CloudBackupService) -> AuthResult) {
         val cloud = cloud ?: return
+        _cloudState.update { it.copy(signInError = null) }
         viewModelScope.launch {
             when (val result = whileCloudBusy { action(cloud) }) {
                 is AuthResult.Success ->
                     showMessage("Signed in as ${result.account.email ?: "your account"}.")
-                is AuthResult.Error -> showMessage(result.message)
+                is AuthResult.Error -> _cloudState.update { it.copy(signInError = result.message) }
             }
         }
+    }
+
+    /** The sign-in dialog was closed: forget its error. */
+    fun clearSignInError() {
+        _cloudState.update { it.copy(signInError = null) }
     }
 
     /** Signs out; the data stays on this phone and a waiting upload is dropped. */
@@ -776,11 +790,17 @@ class SteppyViewModel(
         viewModelScope.launch {
             when (val result = whileCloudBusy { cloud.deleteBackup() }) {
                 CloudUploadResult.Success ->
-                    showMessage("Your data was deleted from this phone and from the cloud.")
+                    showMessage("Your data was deleted from this phone and from the cloud. You are still signed in.")
                 is CloudUploadResult.Error -> showMessage(
-                    "Your data was deleted from this phone, but not yet from the cloud. ${result.message}"
+                    if (result.isRetryable) {
+                        "Your data was deleted from this phone. The cloud copy will be deleted as soon as you're online."
+                    } else {
+                        "Your data was deleted from this phone, but not from the cloud. ${result.message}"
+                    }
                 )
-                CloudUploadResult.SignedOut, CloudUploadResult.AwaitingRestoreDecision -> Unit
+                CloudUploadResult.SignedOut,
+                CloudUploadResult.AwaitingRestoreDecision,
+                CloudUploadResult.NothingToUpload -> Unit
             }
         }
     }

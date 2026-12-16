@@ -19,6 +19,8 @@ sealed interface CloudUploadResult {
      * an upload now could overwrite it ([CloudRestoreCheckStore]). Not an error.
      */
     data object AwaitingRestoreDecision : CloudUploadResult
+    /** Onboarding isn't finished, so there is none of the user's data to send yet. Not an error. */
+    data object NothingToUpload : CloudUploadResult
     /**
      * @param message shown to the user
      * @param isRetryable true when trying again later may work (no connection, server busy)

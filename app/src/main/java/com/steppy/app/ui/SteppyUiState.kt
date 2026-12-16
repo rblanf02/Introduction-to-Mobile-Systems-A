@@ -16,6 +16,7 @@ import com.steppy.app.domain.LevelProgress
 import com.steppy.app.domain.MainMotivation
 import com.steppy.app.domain.XpCalculator
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
@@ -346,9 +347,15 @@ fun catalogueChallenges(dailyGoal: Int, level: ActivityLevel): List<ChallengeUiI
  * @param isAvailable false when the app runs without cloud services (then nothing is offered)
  * @param account the signed-in user, or null when signed out
  * @param isBusy true while signing in, downloading or deleting, so buttons can wait
+ * @param lastBackedUpAt the last successful upload from this phone
+ * @param signInError the message to show in the sign-in dialog, which stays open until sign-in works
  */
 data class CloudBackupUiState(
     val isAvailable: Boolean = false,
     val account: CloudAccount? = null,
-    val isBusy: Boolean = false
+    val isBusy: Boolean = false,
+    /** When this phone last uploaded a backup ("Last backed up …"); null when it hasn't yet. */
+    val lastBackedUpAt: Instant? = null,
+    /** Why the last sign-in or sign-up failed, shown in the sign-in dialog; null when none. */
+    val signInError: String? = null
 )

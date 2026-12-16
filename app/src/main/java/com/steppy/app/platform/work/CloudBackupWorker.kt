@@ -25,14 +25,15 @@ object CloudBackupWorkPolicy {
     val REQUIRED_NETWORK: NetworkType = NetworkType.CONNECTED
 
     /**
-     * Uploaded, or nothing to send (signed out, restore not offered yet) → done.
+     * Done, or nothing to do (signed out, restore not offered yet, onboarding not finished) → done.
      * Lost the connection or the server was busy → WorkManager tries again with backoff.
      * Anything else (invalid data, no permission) would fail again → stop.
      */
     fun outcomeOf(result: CloudUploadResult): CloudUploadOutcome = when (result) {
         CloudUploadResult.Success,
         CloudUploadResult.SignedOut,
-        CloudUploadResult.AwaitingRestoreDecision -> CloudUploadOutcome.SUCCESS
+        CloudUploadResult.AwaitingRestoreDecision,
+        CloudUploadResult.NothingToUpload -> CloudUploadOutcome.SUCCESS
         is CloudUploadResult.Error ->
             if (result.isRetryable) CloudUploadOutcome.RETRY else CloudUploadOutcome.FAILURE
     }
@@ -88,9 +89,46 @@ class CloudBackupWorker(
         override fun cancel() {
             WorkManager.getInstance(appContext).cancelUniqueWork(UNIQUE_NAME)
         }
+
+        /** Deletes the pending cloud copy once a connection is available; one job at a time. */
+        override fun scheduleDelete() {
+            val request = OneTimeWorkRequestBuilder<CloudDeleteWorker>()
+                .setConstraints(CloudBackupWorkPolicy.constraints())
+                .build()
+            WorkManager.getInstance(appContext).enqueueUniqueWork(
+                CloudDeleteWorker.UNIQUE_NAME,
+                ExistingWorkPolicy.KEEP,
+                request
+            )
+        }
     }
 
     private companion object {
         const val UNIQUE_NAME = "cloud_backup"
+    }
+}
+
+/**
+ * Finishes a "Delete my data" that couldn't delete the cloud copy because the phone was offline
+ * (PROJECT_PLAN §5 "Cloud backup with an account", §7). Runs only with a connection and tries
+ * again with backoff, like [CloudBackupWorker].
+ */
+class CloudDeleteWorker(
+    context: Context,
+    params: WorkerParameters
+) : CoroutineWorker(context, params) {
+
+    override suspend fun doWork(): Result {
+        val container = (applicationContext as SteppyApplication).container
+        val service = container.cloudBackupService ?: return Result.success()
+        return when (CloudBackupWorkPolicy.outcomeOf(service.retryPendingDelete())) {
+            CloudUploadOutcome.SUCCESS -> Result.success()
+            CloudUploadOutcome.RETRY -> Result.retry()
+            CloudUploadOutcome.FAILURE -> Result.failure()
+        }
+    }
+
+    internal companion object {
+        const val UNIQUE_NAME = "cloud_delete"
     }
 }

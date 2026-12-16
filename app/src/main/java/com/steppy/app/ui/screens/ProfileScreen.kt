@@ -17,7 +17,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -37,7 +39,10 @@ import com.steppy.app.ui.components.SteppyTopHeader
 import com.steppy.app.ui.theme.*
 import com.steppy.app.ui.withProgress
 import com.steppy.app.ui.withSettings
+import com.steppy.app.ui.CloudBackupText
 import java.text.NumberFormat
+import java.time.Instant
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
@@ -66,7 +71,9 @@ fun ProfileScreen(
     onBackUpToCloud: () -> Unit = {},
     onRestoreFromCloud: () -> Unit = {},
     onSignOut: () -> Unit = {},
-    onDeleteAccount: () -> Unit = {}
+    onDeleteAccount: () -> Unit = {},
+    /** The sign-in dialog was closed: its error is forgotten. */
+    onClearSignInError: () -> Unit = {}
 ) {
     var showGoalDialog by remember { mutableStateOf(false) }
     var showEditProfileDialog by remember { mutableStateOf(false) }
@@ -78,9 +85,19 @@ fun ProfileScreen(
     var showSignInDialog by remember { mutableStateOf(false) }
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
 
+    // The sign-in dialog stays open until sign-in works, so a typo doesn't lose what was typed
+    LaunchedEffect(cloudState.account) {
+        if (cloudState.account != null) showSignInDialog = false
+    }
+
     if (showSignInDialog) {
         CloudSignInDialog(
-            onDismiss = { showSignInDialog = false },
+            isBusy = cloudState.isBusy,
+            error = cloudState.signInError,
+            onDismiss = {
+                showSignInDialog = false
+                onClearSignInError()
+            },
             onSignIn = onSignIn,
             onSignUp = onSignUp
         )
@@ -172,7 +189,10 @@ fun ProfileScreen(
             text = {
                 Text(
                     "Your steps, streak, XP, challenges and settings are erased from this phone, " +
-                        "and Steppy starts again from the welcome screen. This can't be undone."
+                        "and Steppy starts again from the welcome screen. This can't be undone." +
+                        if (cloudState.account != null) {
+                            "\n\nYour cloud backup is deleted too. You stay signed in; sign out separately if you want to."
+                        } else ""
                 )
             },
             confirmButton = {
@@ -204,7 +224,7 @@ fun ProfileScreen(
             title = { Text("Privacy & Data Control", fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    "Steppy keeps your daily steps, goal, and mascot on this phone. No weight, BMI or GPS location is collected. An email address is only used if you create the optional cloud backup account.\n\nYour data leaves the phone only when you use \"Transfer to a new phone\" (no account: a copy is stored online until the new phone downloads it, and the code stops working after 24 hours) or the optional cloud backup.\n\nYou can permanently erase all your progress at any time. When you are signed in, the cloud backup is deleted too."
+                    "Steppy keeps your daily steps, goal, and mascot on this phone. No weight, BMI or GPS location is collected. An email address is only used if you create the optional cloud backup account.\n\nYour data leaves the phone only when you use \"Transfer to a new phone\" (no account: a copy is stored online until the new phone downloads it, and the code stops working after 24 hours) or the optional cloud backup.\n\nYou can permanently erase all your progress at any time. When you are signed in, the cloud backup is deleted too, and you stay signed in until you choose to sign out."
                 )
             },
             confirmButton = {
@@ -575,6 +595,16 @@ private fun CloudBackupCard(
                         fontWeight = FontWeight.SemiBold,
                         color = SteppyTealDark
                     )
+                    Text(
+                        text = CloudBackupText.lastBackedUpLabel(
+                            lastBackedUpAt = cloudState.lastBackedUpAt,
+                            now = Instant.now(),
+                            zone = ZoneId.systemDefault(),
+                            locale = Locale.getDefault()
+                        ),
+                        fontSize = 14.sp,
+                        color = SteppyDarkNavy
+                    )
                 }
                 if (cloudState.isBusy) {
                     LinearProgressIndicator(
@@ -608,23 +638,26 @@ private fun CloudBackupCard(
 /** What the cloud backup uploads and why, shown before an account is created (PROJECT_PLAN §7). */
 private const val CLOUD_BACKUP_EXPLANATION =
     "Steppy works fully without an account. If you sign in, your backup (settings, progress and " +
-            "full step history, the same as a backup file) is copied to a private cloud copy in " +
+            "full step history, the same as a QR transfer) is copied to a private cloud copy in " +
             "the EU that only you can read, so you can restore it on a new phone. It is used for " +
-            "nothing else. Without an account, nothing leaves this phone."
+            "nothing else. Without an account, nothing is backed up online."
 
 /**
  * Email and password for the optional account. The buttons are enabled once
- * [CloudCredentials.canSubmit] accepts the fields; sign-in errors appear in the banner.
+ * [CloudCredentials.canSubmit] accepts the fields. The dialog stays open until sign-in works
+ * (the caller closes it then); a failure shows [error] here, with the fields still filled in.
  */
 @Composable
 private fun CloudSignInDialog(
+    isBusy: Boolean,
+    error: String?,
     onDismiss: () -> Unit,
     onSignIn: (String, String) -> Unit,
     onSignUp: (String, String) -> Unit
 ) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    val canSubmit = CloudCredentials.canSubmit(email, password)
+    val canSubmit = CloudCredentials.canSubmit(email, password) && !isBusy
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -653,25 +686,35 @@ private fun CloudSignInDialog(
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
                 )
+                if (isBusy) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { contentDescription = "Signing in, please wait" }
+                    )
+                }
+                if (error != null) {
+                    Text(
+                        text = error,
+                        fontSize = 14.sp,
+                        color = SteppyErrorRed,
+                        // TalkBack reads the error as soon as it appears
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                    )
+                }
             }
         },
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(
-                    onClick = {
-                        onSignUp(email, password)
-                        onDismiss()
-                    },
+                    onClick = { onSignUp(email, password) },
                     enabled = canSubmit,
                     modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                 ) {
                     Text("Create account")
                 }
                 Button(
-                    onClick = {
-                        onSignIn(email, password)
-                        onDismiss()
-                    },
+                    onClick = { onSignIn(email, password) },
                     enabled = canSubmit,
                     modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                 ) {

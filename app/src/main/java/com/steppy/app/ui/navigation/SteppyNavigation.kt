@@ -132,7 +132,8 @@ fun SteppyApp(viewModel: SteppyViewModel,
                         onBackUpToCloud = viewModel::backUpToCloud,
                         onRestoreFromCloud = viewModel::restoreFromCloud,
                         onSignOut = viewModel::signOut,
-                        onDeleteAccount = viewModel::deleteAccount
+                        onDeleteAccount = viewModel::deleteAccount,
+                        onClearSignInError = viewModel::clearSignInError
                     )
                 }
             }

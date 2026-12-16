@@ -1,5 +1,6 @@
 package com.steppy.app.data.cloud
 
+import com.steppy.app.data.backup.BackupCodec
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -180,5 +181,120 @@ class CloudBackupServiceTest {
 
         assertFalse(started)
         assertEquals(0, scheduler.scheduled)
+    }
+
+    @Test
+    fun deleteBackup_offline_remembersTheDeleteAndSchedulesIt() = runTest {
+        store.failure = offline
+
+        service.deleteBackup()
+
+        assertEquals(testAccount.uid, restoreCheck.pendingDelete)
+        assertEquals(1, scheduler.deletesScheduled)
+        // The user stays signed in
+        assertEquals(testAccount, accounts.account.value)
+    }
+
+    @Test
+    fun deleteBackup_online_leavesNothingPendingAndKeepsTheUserSignedIn() = runTest {
+        restoreCheck.pendingDelete = testAccount.uid
+
+        service.deleteBackup()
+
+        assertNull(restoreCheck.pendingDelete)
+        assertEquals(0, scheduler.deletesScheduled)
+        assertEquals(testAccount, accounts.account.value)
+    }
+
+    @Test
+    fun deleteBackup_clearsTheLastBackupTime() = runTest {
+        restoreCheck.lastBackup.value = java.time.Instant.EPOCH
+
+        service.deleteBackup()
+
+        assertNull(restoreCheck.lastBackup.value)
+    }
+
+    @Test
+    fun deleteBackup_noPermission_isNotRetriedInTheBackground() = runTest {
+        store.failure = CloudStoreException("Permission denied.", isRetryable = false)
+
+        service.deleteBackup()
+
+        assertNull(restoreCheck.pendingDelete)
+        assertEquals(0, scheduler.deletesScheduled)
+    }
+
+    @Test
+    fun retryPendingDelete_online_deletesTheCopyAndClearsIt() = runTest {
+        restoreCheck.pendingDelete = testAccount.uid
+
+        val result = service.retryPendingDelete()
+
+        assertEquals(CloudUploadResult.Success, result)
+        assertEquals(listOf("user-1"), store.deletes)
+        assertNull(restoreCheck.pendingDelete)
+    }
+
+    @Test
+    fun retryPendingDelete_stillOffline_isRetryableAndKeepsItPending() = runTest {
+        restoreCheck.pendingDelete = testAccount.uid
+        store.failure = offline
+
+        val result = service.retryPendingDelete()
+
+        assertTrue(result is CloudUploadResult.Error && result.isRetryable)
+        assertEquals(testAccount.uid, restoreCheck.pendingDelete)
+    }
+
+    @Test
+    fun retryPendingDelete_signedOut_waitsWithoutDeleting() = runTest {
+        restoreCheck.pendingDelete = testAccount.uid
+        accounts.account.value = null
+
+        val result = service.retryPendingDelete()
+
+        assertEquals(CloudUploadResult.SignedOut, result)
+        assertTrue(store.deletes.isEmpty())
+        assertEquals(testAccount.uid, restoreCheck.pendingDelete)
+    }
+
+    @Test
+    fun retryPendingDelete_nothingPending_doesNothing() = runTest {
+        assertEquals(CloudUploadResult.Success, service.retryPendingDelete())
+        assertTrue(store.deletes.isEmpty())
+    }
+
+    @Test
+    fun signIn_toAnAccountWithAPendingDelete_schedulesTheDelete() = runTest {
+        accounts.account.value = null
+        restoreCheck.pendingDelete = testAccount.uid
+
+        service.signIn("a@example.com", "secret1")
+
+        assertEquals(1, scheduler.deletesScheduled)
+    }
+
+    @Test
+    fun downloadForRestore_ofACopyWaitingToBeDeleted_isNeverOffered() = runTest {
+        restoreCheck.decidedUid = null
+        restoreCheck.pendingDelete = testAccount.uid
+        store.document = StoredBackupDocument(BackupCodec.encode(sampleBackup()), updatedAtEpochMillis = null)
+
+        val result = service.downloadForRestore(testAccount.uid)
+
+        assertEquals(CloudDownloadResult.NotFound, result)
+        assertTrue(store.reads.isEmpty())
+        assertTrue(restoreCheck.isDecided(testAccount.uid))
+    }
+
+    @Test
+    fun deleteAccount_offline_schedulesNoBackgroundDelete() = runTest {
+        store.failure = offline
+
+        service.deleteAccount()
+
+        assertEquals(0, scheduler.deletesScheduled)
+        assertNull(restoreCheck.pendingDelete)
     }
 }

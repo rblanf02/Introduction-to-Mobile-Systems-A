@@ -1,6 +1,7 @@
 package com.steppy.app.ui
 
 import com.steppy.app.data.backup.HistoryData
+import com.steppy.app.data.cloud.AuthResult
 import com.steppy.app.data.cloud.CloudAccount
 import com.steppy.app.data.cloud.CloudBackupService
 import com.steppy.app.data.cloud.CloudStoreException
@@ -282,7 +283,9 @@ class SteppyViewModelCloudTest {
         assertEquals(HistoryData(null, emptyList(), emptyList()), history.data)
         assertEquals(0, vm.uiState.value.todaySteps)
         assertNull(restoreCheck.decidedUid)
-        assertEquals("Your data was deleted from this phone and from the cloud.", vm.banner())
+        assertEquals("Your data was deleted from this phone and from the cloud. You are still signed in.", vm.banner())
+        // Signing out is a separate choice
+        assertEquals(testAccount, accounts.account.value)
     }
 
     @Test
@@ -296,9 +299,71 @@ class SteppyViewModelCloudTest {
         assertEquals(0, vm.uiState.value.todaySteps)
         assertEquals(emptyList<String>(), store.deletes)
         assertEquals(
-            "Your data was deleted from this phone, but not yet from the cloud. No internet connection.",
+            "Your data was deleted from this phone. The cloud copy will be deleted as soon as you're online.",
             vm.banner()
         )
+        assertEquals("user-1", restoreCheck.pendingDelete)
+        assertEquals(1, scheduler.deletesScheduled)
+    }
+
+    @Test
+    fun deleteMyData_offline_theCloudCopyIsNotOfferedBackAtTheNextCheck() = runTest {
+        val vm = viewModel(testAccount, restoreDecided = true)
+        store.document = StoredBackupDocument(sampleBackupJson("Cloud"), 1L)
+        store.failure = offline
+        vm.resetAllData()
+        store.failure = null
+
+        vm.restoreFromCloud()
+
+        assertNull(vm.pendingRestore.value)
+    }
+
+    @Test
+    fun signIn_wrongPassword_showsTheErrorInTheDialogNotTheBanner() = runTest {
+        val vm = viewModel()
+        accounts.signInResult = AuthResult.Error("Incorrect email or password.")
+
+        vm.signIn("a@example.com", "wrong12")
+
+        assertEquals("Incorrect email or password.", vm.cloudState.value.signInError)
+        assertNull(accounts.account.value)
+        assertNull(vm.banner())
+    }
+
+    @Test
+    fun signIn_retryAfterAnError_clearsTheErrorAndSignsIn() = runTest {
+        val vm = viewModel()
+        accounts.signInResult = AuthResult.Error("Incorrect email or password.")
+        vm.signIn("a@example.com", "wrong12")
+        accounts.signInResult = AuthResult.Success(testAccount)
+
+        vm.signIn("a@example.com", "secret1")
+
+        assertNull(vm.cloudState.value.signInError)
+        assertEquals(testAccount, vm.cloudState.value.account)
+    }
+
+    @Test
+    fun clearSignInError_forgetsTheError() = runTest {
+        val vm = viewModel()
+        accounts.signInResult = AuthResult.Error("Incorrect email or password.")
+        vm.signIn("a@example.com", "wrong12")
+
+        vm.clearSignInError()
+
+        assertNull(vm.cloudState.value.signInError)
+    }
+
+    @Test
+    fun lastBackedUp_followsTheStoredUploadTime() = runTest {
+        val vm = viewModel(testAccount, restoreDecided = true)
+        assertNull(vm.cloudState.value.lastBackedUpAt)
+
+        val time = java.time.Instant.parse("2026-12-16T14:32:00Z")
+        restoreCheck.lastBackup.value = time
+
+        assertEquals(time, vm.cloudState.value.lastBackedUpAt)
     }
 
     @Test

@@ -17,8 +17,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
 import java.time.LocalDate
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -72,9 +74,53 @@ class CloudBackupUploaderTest {
         FakeSettings(settings),
         FakeProgress(SteppyUiState(todayDate = backupDay, todaySteps = 2500, currentStreak = 2, baseXP = 150)),
         FakeHistory(history),
-        FakeRestoreCheck(decidedUid = account?.uid.takeIf { restoreDecided }),
-        UnconfinedTestDispatcher()
+        restoreCheck.also { it.decidedUid = account?.uid.takeIf { restoreDecided } },
+        UnconfinedTestDispatcher(),
+        now = { uploadTime }
     )
+
+    private val restoreCheck = FakeRestoreCheck()
+    private val uploadTime: Instant = Instant.parse("2026-12-15T14:32:00Z")
+
+    @Test
+    fun upload_success_recordsTheTimeForLastBackedUp() = runTest {
+        uploader().upload(backupDay)
+
+        assertEquals(uploadTime, restoreCheck.lastBackup.value)
+    }
+
+    @Test
+    fun upload_offline_recordsNoBackupTime() = runTest {
+        store.failure = CloudStoreException("No internet connection.", isRetryable = true)
+
+        uploader().upload(backupDay)
+
+        assertNull(restoreCheck.lastBackup.value)
+    }
+
+    @Test
+    fun upload_withAPendingCloudDelete_deletesTheOldCopyFirstThenUploads() = runTest {
+        restoreCheck.pendingDelete = "user-1"
+
+        val result = uploader().upload(backupDay)
+
+        assertEquals(CloudUploadResult.Success, result)
+        assertEquals(listOf("deleteDocument:user-1"), store.events)
+        assertEquals(1, store.writes.size)
+        assertNull(restoreCheck.pendingDelete)
+    }
+
+    @Test
+    fun upload_withAPendingCloudDelete_offline_sendsNothingAndKeepsTheDeletePending() = runTest {
+        restoreCheck.pendingDelete = "user-1"
+        store.failure = CloudStoreException("No internet connection.", isRetryable = true)
+
+        val result = uploader().upload(backupDay)
+
+        assertTrue(result is CloudUploadResult.Error && result.isRetryable)
+        assertTrue(store.writes.isEmpty())
+        assertEquals("user-1", restoreCheck.pendingDelete)
+    }
 
     @Test
     fun upload_signedIn_sendsTheSavedDataForTheUid() = runTest {
@@ -104,7 +150,7 @@ class CloudBackupUploaderTest {
     fun upload_beforeOnboardingEnds_sendsNothing() = runTest {
         val result = uploader(settings = UserSettings(isOnboardingCompleted = false)).upload(backupDay)
 
-        assertEquals(CloudUploadResult.Success, result)
+        assertEquals(CloudUploadResult.NothingToUpload, result)
         assertEquals(emptyList<FakeBackupDocumentStore.Write>(), store.writes)
     }
 

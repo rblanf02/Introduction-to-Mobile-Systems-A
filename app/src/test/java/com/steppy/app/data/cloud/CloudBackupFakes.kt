@@ -7,6 +7,8 @@ import com.steppy.app.data.repository.ProgressSnapshot
 import com.steppy.app.data.settings.UserSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.Flow
+import java.time.Instant
 import java.time.LocalDate
 
 /** In-memory [BackupDocumentStore] that records every call and can be made to fail. */
@@ -42,9 +44,19 @@ class FakeBackupDocumentStore(
 
 /** In-memory [CloudRestoreCheckStore]; [decidedUid] is the account whose restore offer was answered. */
 class FakeRestoreCheck(var decidedUid: String? = null) : CloudRestoreCheckStore {
+    var pendingDelete: String? = null
+    val lastBackup = MutableStateFlow<Instant?>(null)
+
     override suspend fun isDecided(uid: String) = decidedUid == uid
     override suspend fun markDecided(uid: String) { decidedUid = uid }
-    override suspend fun clear() { decidedUid = null }
+    override suspend fun clear() {
+        decidedUid = null
+        lastBackup.value = null
+    }
+    override suspend fun pendingDeleteUid() = pendingDelete
+    override suspend fun setPendingDelete(uid: String?) { pendingDelete = uid }
+    override fun lastBackedUpAt(): Flow<Instant?> = lastBackup
+    override suspend fun setLastBackedUpAt(time: Instant?) { lastBackup.value = time }
 }
 
 val backupDay: LocalDate = LocalDate.of(2026, 12, 15)
@@ -95,6 +107,9 @@ class FakeUploadScheduler : CloudUploadScheduler {
     var scheduled = 0
     var cancelled = 0
 
+    var deletesScheduled = 0
+
     override fun schedule() { scheduled++ }
     override fun cancel() { cancelled++ }
+    override fun scheduleDelete() { deletesScheduled++ }
 }

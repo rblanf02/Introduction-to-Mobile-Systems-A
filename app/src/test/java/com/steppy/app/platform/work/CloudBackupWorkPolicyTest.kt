@@ -19,6 +19,7 @@ class CloudBackupWorkPolicyTest {
             CloudUploadResult.Success,
             CloudUploadResult.SignedOut,
             CloudUploadResult.AwaitingRestoreDecision,
+            CloudUploadResult.NothingToUpload,
             CloudUploadResult.Error("No internet connection.", isRetryable = true),
             CloudUploadResult.Error("No permission.", isRetryable = false),
             CloudUploadResult.Error("Backup is too large for cloud storage.")
@@ -28,6 +29,7 @@ class CloudBackupWorkPolicyTest {
 
         assertEquals(
             listOf(
+                CloudUploadOutcome.SUCCESS,
                 CloudUploadOutcome.SUCCESS,
                 CloudUploadOutcome.SUCCESS,
                 CloudUploadOutcome.SUCCESS,
