@@ -29,7 +29,7 @@ object TransferConfig {
      * The Firebase project's ID (Firebase console → Project settings → Project ID).
      * While it is empty, the transfer buttons only show "not set up yet".
      */
-    const val FIREBASE_PROJECT_ID: String = "steppy-tranfer"
+    const val FIREBASE_PROJECT_ID: String = "steppy-2a220"
 
     /** How long a transfer code works. The Firestore rules refuse anything longer than 25 hours. */
     const val VALID_HOURS: Long = 24

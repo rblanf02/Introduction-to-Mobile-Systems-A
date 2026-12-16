@@ -5,6 +5,11 @@
       "collectionGroup": "users",
       "fieldPath": "backupJson",
       "indexes": []
+    },
+    {
+      "collectionGroup": "transfers",
+      "fieldPath": "payload",
+      "indexes": []
     }
   ]
 }

@@ -1,7 +1,6 @@
 rules_version = '2';
-// One rules file for both Firestore features: the optional account backup (users/{uid})
-// and the no-account QR transfer (transfers/{id}). Publish it in each Firebase project that
-// serves them (Firebase console -> Firestore Database -> Rules -> Publish).
+// One rules file for both Firestore features in steppy-2a220 (EU region, europe-central2):
+// the optional account backup (users/{uid}) and the no-account QR transfer (transfers/{id}).
 
 // ===============================================================
 // Assumed Data Model
