@@ -74,4 +74,19 @@ class PlatformPreferences (context: Context){
         prefs.edit().putBoolean(KEY_NOTIFICATION_PERMISSION_ASKED, true).apply()
     }
 
+    /**
+     * "Delete my data": removes today's step record (the user's step data).
+     * The two "permission asked" flags stay: Android keeps the permission decision
+     * after a reset, so the app must keep remembering that it already asked.
+     * Synchronized like recordCounter, so the snapshot worker can't save old steps back.
+     */
+    @Synchronized
+    fun clearStepRecord() {
+        prefs.edit()
+            .remove(KEY_DATE)
+            .remove(KEY_LAST_COUNTER)
+            .remove(KEY_TODAY_STEPS)
+            .apply()
+    }
+
 }
