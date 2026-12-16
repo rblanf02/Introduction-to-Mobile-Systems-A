@@ -48,7 +48,35 @@ In this phase I continued using Claude to clarify API behaviors, troubleshoot sp
 
 ## Rubén Blanco — UI/UX & Accessibility (role A)
 
-*To be written by Rubén.*
+**Tool:** Gemini (Google), used as a learning and consultation assistant to look up Jetpack Compose documentation, brainstorm accessible UI patterns, and improve the English phrasing of documentation and demo notes while developing in Android Studio.
+
+### Weeks 7–10 (Nov 2026, M1–M2): Core UI screens, navigation, and accessibility
+
+| What | What the AI did | What I did |
+|---|---|---|
+| Theme, reusable components, and 5-screen flow (`Theme.kt`, `Color.kt`, `Type.kt`, `SteppyComponents.kt`, `OnboardingScreen.kt`, `TodayScreen.kt`, `ProgressScreen.kt`, `ChallengesScreen.kt`, `ProfileScreen.kt`) | Clarified Material 3 theming conventions, card layout modifiers, and state-hoisting patterns in Jetpack Compose | Designed the visual hierarchy and color palette, wrote all five screens and shared components myself in Android Studio, and tested every screen transition |
+| Bottom navigation & zero-initialized UI state (`SteppyNavigation.kt`, `SteppyUiState.kt`) | Explained how `NavHost` handles `saveState` / `restoreState` across bottom-bar destinations and how derived properties keep UI state consistent | Implemented the navigation graph, onboarding gating, and clean zero-initialized default state (`0` steps, `0` XP, `0` streak) myself |
+| Accessibility compliance (AR1 touch targets, AR2 TalkBack semantics, AR3 non-color indicators) | Helped look up Compose `Modifier.semantics` (`mergeDescendants`, `Role`, `contentDescription`) and Android's `48 × 48 dp` minimum interactive target guidelines | Applied `defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)` across interactive controls, wrote grouped TalkBack descriptions for progress bars and weekly charts, added icons/checkmarks alongside color states, and verified them manually with TalkBack |
+
+### Weeks 11–14 (Dec 2026, M2–M3): QR UI exploration, M3 screen integration, and documentation
+
+| Feature / Task | What the AI did | What I did / checked |
+|---|---|---|
+| Early QR session transfer UI exploration (`qr` branch) & Profile dialogs | Helped brainstorm compact UI dialog flows for displaying and scanning a session QR code from `ProfileScreen` | Prototyped the QR dialog layout and image-import entry point in `ProfileScreen`, later aligning the UI with the final link-based QR transfer flow integrated by the team |
+| UI integration for M3 cards & weekly visualization (`WeekBarsTest`, `SteppyViewModelWeekTest`, `SteppyViewModelSettingsTest`) | Clarified edge cases for empty weekly bar fill fractions and state updates when daily goals or profiles change | Adapted the UI state bindings for the integrated M3 features, verified layout spacing on different screen sizes, and ran the UI/ViewModel unit tests in Android Studio |
+| Final presentation script & course documentation (`README.md`, `AI_USE.md`, peer-session & accessibility notes) | Helped refine English grammar, clarity, and structure for the non-code deliverables and live demo walkthrough | Drafted all project documentation, conducted the peer usability sessions, and checked that every technical claim matched the final repository |
+
+### What I checked myself
+
+- Tested all five screens, onboarding flow, profile editing, goal dialogs, and data reset flows end-to-end on the Android Studio emulator (`Medium Phone API 37.0`).
+- Verified accessibility compliance manually using TalkBack navigation and layout bounds inspection (checking `48 × 48 dp` touch targets, grouped announcements, and color-independent checkmarks).
+- Checked that no AI-generated boilerplate was pasted blindly into the repository; every composable, modifier chain, and UI state binding was written and verified by me.
+
+### Where the AI got things wrong or needed correcting
+
+- During early brainstorming for the QR transfer dialog, it suggested encoding raw user progress directly inside the QR payload; after discussing the scope with the team and lecturer, we discarded that design in favor of the link-based QR transfer (`FirestoreTransferService` + ZXing) used in the final build.
+- On custom clickable rows in `ProfileScreen`, it initially suggested adding `.defaultMinSize(48.dp)` only to the inner `Icon` rather than the full interactive `Row`; I moved the minimum touch-target modifier and `Role.Button` semantics onto the full row container so TalkBack and touch input behave consistently.
+- When discussing Compose navigation state, it initially overlooked that a top-bar shortcut to `Profile` would conflict with bottom-bar `restoreState`; we resolved this cleanly by keeping navigation scoped to the four bottom tabs.
 
 ---
 
