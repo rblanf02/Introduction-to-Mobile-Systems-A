@@ -14,7 +14,6 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.steppy.app.platform.backup.rememberBackupFileActions
 import com.steppy.app.platform.notifications.rememberReminderControls
 import com.steppy.app.ui.SteppyViewModel
 import com.steppy.app.ui.components.BottomTab
@@ -28,6 +27,7 @@ fun SteppyApp(viewModel: SteppyViewModel,
     val uiState by viewModel.uiState.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val pendingRestore by viewModel.pendingRestore.collectAsState()
+    val transferState by viewModel.transferState.collectAsState()
 
     LaunchedEffect(uiState.statusBannerMessage) {
         uiState.statusBannerMessage?.let { msg ->
@@ -107,7 +107,6 @@ fun SteppyApp(viewModel: SteppyViewModel,
                     )
                 }
                 composable(BottomTab.PROFILE.route) {
-                    val backupFiles = rememberBackupFileActions(viewModel)
                     val reminders = rememberReminderControls(viewModel)
                     ProfileScreen(
                         uiState = uiState,
@@ -118,10 +117,10 @@ fun SteppyApp(viewModel: SteppyViewModel,
                         onAllowNotifications = reminders.onAllowNotifications,
                         onSendTestReminder = reminders.onSendTestReminder,
                         onResetAllData = viewModel::resetAllData,
-                        onBackupToFile = backupFiles.saveBackup,
-                        onRestoreFromFile = backupFiles.pickRestoreFile,
-                        onExportSessionQr = { viewModel.createSessionQrPayload() },
-                        onSessionQrScanned = { raw -> viewModel.onQrScanned(raw) }
+                        transferState = transferState,
+                        onStartTransfer = viewModel::startTransfer,
+                        onCloseTransfer = viewModel::closeTransfer,
+                        onTransferQrScanned = viewModel::onQrScanned
                     )
                 }
             }

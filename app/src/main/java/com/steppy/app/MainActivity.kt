@@ -30,7 +30,8 @@ class MainActivity : ComponentActivity() {
         SteppyViewModel.Factory(
             container.steppyRepository,
             container.settingsRepository,
-            container.dailyHistoryRepository
+            container.dailyHistoryRepository,
+            container.transferService
         )
     }
 

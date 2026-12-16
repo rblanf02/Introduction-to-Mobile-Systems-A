@@ -11,6 +11,8 @@ import com.steppy.app.data.repository.SteppyRepository
 import com.steppy.app.data.repository.replayStreakBefore
 import com.steppy.app.data.settings.SettingsRepository
 import com.steppy.app.data.settings.UserSettings
+import com.steppy.app.data.transfer.TransferResult
+import com.steppy.app.data.transfer.TransferService
 import com.steppy.app.domain.MainMotivation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -68,6 +70,31 @@ class SteppyViewModelBackupTest {
         override suspend fun streakBefore(date: LocalDate) = replayStreakBefore(data.baseline, data.days, date)
     }
 
+    /** The transfer server in memory: link -> backup text. Shared by both phones. */
+    private class FakeTransferServer(var online: Boolean = true) : TransferService {
+        val stored = mutableMapOf<String, String>()
+        private var next = 0
+
+        override suspend fun upload(backupJson: String): TransferResult<String> {
+            if (!online) return TransferResult.Failure("No internet connection.")
+            val link = "https://transfer.test/${next++}"
+            stored[link] = backupJson
+            return TransferResult.Success(link)
+        }
+
+        override suspend fun download(link: String): TransferResult<String> {
+            if (!online) return TransferResult.Failure("No internet connection.")
+            val json = stored[link] ?: return TransferResult.Failure("This transfer code has expired.")
+            return TransferResult.Success(json)
+        }
+
+        override suspend fun delete(link: String) {
+            stored.remove(link)
+        }
+    }
+
+    private val server = FakeTransferServer()
+
     private val monday = LocalDate.of(2026, 11, 23)
     private val tuesday = monday.plusDays(1)
     private var clock = tuesday
@@ -95,7 +122,7 @@ class SteppyViewModelBackupTest {
         val p = FakeProgress(progress)
         val s = FakeSettingsRepository(settings)
         val h = FakeHistory(history)
-        return Phone(p, s, h, SteppyViewModel(p, s, h, timeOfDay = { LocalTime.of(15, 0) }) { clock })
+        return Phone(p, s, h, SteppyViewModel(p, s, h, server, timeOfDay = { LocalTime.of(15, 0) }) { clock })
     }
 
     /** An onboarded phone with yesterday's record, today's steps and an activated challenge. */
@@ -130,7 +157,7 @@ class SteppyViewModelBackupTest {
         val json = old.vm.createBackupJson()
 
         val new = phone()
-        new.vm.onRestoreFileRead(json)
+        new.vm.onBackupReceived(json)
         new.vm.confirmRestore()
 
         val oldState = old.vm.uiState.value
@@ -151,7 +178,7 @@ class SteppyViewModelBackupTest {
         val json = oldPhone().vm.createBackupJson()
         val new = phone(progress = SteppyUiState(todayDate = tuesday, todaySteps = 123))
 
-        new.vm.onRestoreFileRead(json)
+        new.vm.onBackupReceived(json)
 
         assertNotNull(new.vm.pendingRestore.value)
         assertEquals(123, new.vm.uiState.value.todaySteps)
@@ -163,7 +190,7 @@ class SteppyViewModelBackupTest {
         val json = oldPhone().vm.createBackupJson()
         val new = phone(progress = SteppyUiState(todayDate = tuesday, todaySteps = 123))
 
-        new.vm.onRestoreFileRead(json)
+        new.vm.onBackupReceived(json)
         new.vm.cancelRestore()
         new.vm.confirmRestore()
 
@@ -176,7 +203,7 @@ class SteppyViewModelBackupTest {
     fun invalidFile_showsWhyAndChangesNothing() {
         val new = phone(progress = SteppyUiState(todayDate = tuesday, todaySteps = 123))
 
-        new.vm.onRestoreFileRead("not a backup")
+        new.vm.onBackupReceived("not a backup")
 
         assertNull(new.vm.pendingRestore.value)
         assertEquals(123, new.vm.uiState.value.todaySteps)
@@ -187,10 +214,64 @@ class SteppyViewModelBackupTest {
     }
 
     @Test
-    fun unreadableFile_showsAMessage() {
+    fun qrTransfer_movesEverythingToTheNewPhone_andDeletesTheServerCopy() = runTest {
+        val old = oldPhone()
+
+        old.vm.startTransfer()
+        val ready = old.vm.transferState.value as TransferUiState.Ready
+        assertEquals(1, server.stored.size)
+
         val new = phone()
-        new.vm.onRestoreFileRead(null)
-        assertEquals("The file couldn't be opened. Nothing was changed.", new.vm.uiState.value.statusBannerMessage)
+        new.vm.onQrScanned(ready.link)
+        assertNotNull(new.vm.pendingRestore.value)
+        assertEquals(TransferUiState.Idle, new.vm.transferState.value)
+
+        new.vm.confirmRestore()
+        assertEquals(old.vm.uiState.value.progressSnapshot(), new.vm.uiState.value.progressSnapshot())
+        assertEquals(old.history.data, new.history.data)
+        // Works once
+        assertTrue(server.stored.isEmpty())
+    }
+
+    @Test
+    fun qrTransfer_cancelled_keepsTheServerCopy() = runTest {
+        val old = oldPhone()
+        old.vm.startTransfer()
+        val link = (old.vm.transferState.value as TransferUiState.Ready).link
+
+        val new = phone()
+        new.vm.onQrScanned(link)
+        new.vm.cancelRestore()
+
+        assertEquals(1, server.stored.size)
+    }
+
+    @Test
+    fun qrTransfer_withoutInternet_showsWhyAndChangesNothing() = runTest {
+        val old = oldPhone()
+        server.online = false
+
+        old.vm.startTransfer()
+
+        assertEquals(TransferUiState.Idle, old.vm.transferState.value)
+        assertEquals("No internet connection.", old.vm.uiState.value.statusBannerMessage)
+
+        val new = phone(progress = SteppyUiState(todayDate = tuesday, todaySteps = 123))
+        new.vm.onQrScanned("https://transfer.test/0")
+
+        assertNull(new.vm.pendingRestore.value)
+        assertEquals(123, new.vm.uiState.value.todaySteps)
+        assertEquals("No internet connection. Nothing was changed.", new.vm.uiState.value.statusBannerMessage)
+    }
+
+    @Test
+    fun closingTheQrCode_goesBackToIdle() = runTest {
+        val old = oldPhone()
+        old.vm.startTransfer()
+
+        old.vm.closeTransfer()
+
+        assertEquals(TransferUiState.Idle, old.vm.transferState.value)
     }
 
     @Test
@@ -199,7 +280,7 @@ class SteppyViewModelBackupTest {
 
         clock = tuesday.plusDays(1)
         val new = phone()
-        new.vm.onRestoreFileRead(json)
+        new.vm.onBackupReceived(json)
         new.vm.confirmRestore()
 
         val state = new.vm.uiState.value
@@ -216,7 +297,7 @@ class SteppyViewModelBackupTest {
         val json = old.vm.createBackupJson()
 
         val new = phone()
-        new.vm.onRestoreFileRead(json)
+        new.vm.onBackupReceived(json)
         new.vm.confirmRestore()
 
         assertEquals(3250, new.vm.uiState.value.todaySteps)

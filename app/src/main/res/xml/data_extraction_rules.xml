@@ -2,7 +2,7 @@
 <!--
    Android 12 and newer: nothing is copied, neither to Google Drive (cloud-backup)
    nor to a new phone during setup (device-transfer).
-   Why: Steppy uploads nothing (PROJECT_PLAN §7), and a copied step-sensor record
+   Why: Steppy only uploads data when the user starts a QR transfer, and a copied step-sensor record
    (steppy_platform) would give wrong steps on another phone's sensor.
    See https://developer.android.com/about/versions/12/backup-restore#xml-changes
 -->

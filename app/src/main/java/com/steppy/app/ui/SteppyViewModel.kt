@@ -32,12 +32,29 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.LocalDate
 import java.time.LocalTime
-import com.steppy.app.data.backup.SessionQrCodec
+import com.steppy.app.data.transfer.TransferResult
+import com.steppy.app.data.transfer.TransferService
+
+/** The QR transfer, as the Profile screen shows it. */
+sealed interface TransferUiState {
+    data object Idle : TransferUiState
+
+    /** Old phone: uploading the backup before the QR code can be shown. */
+    data object Uploading : TransferUiState
+
+    /** Old phone: the QR code to scan, holding [link]. */
+    data class Ready(val link: String) : TransferUiState
+
+    /** New phone: downloading the data behind a scanned QR code. */
+    data object Downloading : TransferUiState
+}
 
 class SteppyViewModel(
     private val repository: SteppyRepository,
     private val settingsRepository: SettingsRepository,
     private val history: DailyHistoryRepository,
+    /** Null when the transfer is not available (tests that don't need it). */
+    private val transferService: TransferService? = null,
     private val timeOfDay: () -> LocalTime = { LocalTime.now() },
     private val today: () -> LocalDate = { LocalDate.now() }
 ) : ViewModel() {
@@ -56,8 +73,14 @@ class SteppyViewModel(
 
     private val _pendingRestore = MutableStateFlow<Backup?>(null)
 
-    /** A valid backup file the user picked, waiting for them to confirm the restore. */
+    /** A valid backup received through a QR transfer, waiting for the user to confirm the restore. */
     val pendingRestore: StateFlow<Backup?> = _pendingRestore.asStateFlow()
+
+    private val _transferState = MutableStateFlow<TransferUiState>(TransferUiState.Idle)
+    val transferState: StateFlow<TransferUiState> = _transferState.asStateFlow()
+
+    /** The link of the downloaded backup; its server copy is deleted once the restore is confirmed. */
+    private var pendingTransferLink: String? = null
 
     /** Streak and hearts at the end of the day before [StreakBase.date], read from the history. */
     private data class StreakBase(val date: LocalDate, val state: StreakState)
@@ -422,8 +445,8 @@ class SteppyViewModel(
     }
 
     /**
-     * The backup file's text: settings, today's progress and the full history.
-     * Waits for earlier history writes, so today's latest steps are included.
+     * The backup's text: settings, today's progress and the full history. It is what the
+     * QR transfer uploads. Waits for earlier history writes, so today's latest steps are included.
      */
     suspend fun createBackupJson(): String {
         val history = historyLock.withLock { history.exportAll() }
@@ -438,54 +461,78 @@ class SteppyViewModel(
         )
     }
 
-    fun onBackupSaved(success: Boolean) {
-        showMessage(if (success) "Backup saved." else "The backup couldn't be saved. Try another location.")
-    }
-
     /**
-     * Checks a file picked for restore. A valid backup waits in [pendingRestore] for the
+     * Checks a received backup. A valid backup waits in [pendingRestore] for the
      * user to confirm; nothing is replaced yet.
-     *
-     * @param text the file's text, or null if it couldn't be read
      */
-    fun onRestoreFileRead(text: String?) {
-        if (text == null) {
-            showMessage("The file couldn't be opened. Nothing was changed.")
-            return
-        }
+    fun onBackupReceived(text: String) {
         when (val result = BackupCodec.decode(text)) {
             is BackupReadResult.Invalid -> showMessage("${result.reason} Nothing was changed.")
             is BackupReadResult.Valid -> _pendingRestore.value = result.backup
         }
     }
 
-    fun createSessionQrPayload(): String {
-        val state = _uiState.value
-        return SessionQrCodec.encode(
-            today = today(),
-            settings = state.settings(),
-            progress = state.progressSnapshot(),
-            totalActiveDays = maxOf(
-                state.totalActiveDays,
-                state.weeklyActiveDays,
-                if (state.todaySteps > 0) 1 else 0
-            )
-        )
+    /** Old phone: uploads the backup and then shows the QR code with its link. */
+    fun startTransfer() {
+        val service: TransferService = transferService ?: run {
+            showMessage("QR transfer isn't available.")
+            return
+        }
+        // A second tap while uploading does nothing
+        if (_transferState.value != TransferUiState.Idle) return
+        _transferState.value = TransferUiState.Uploading
+
+        viewModelScope.launch {
+            val json: String = createBackupJson()
+            when (val result: TransferResult<String> = service.upload(json)) {
+                is TransferResult.Success -> _transferState.value = TransferUiState.Ready(result.value)
+                is TransferResult.Failure -> {
+                    _transferState.value = TransferUiState.Idle
+                    showMessage(result.message)
+                }
+            }
+        }
     }
 
+    /** Closes the QR code dialog. The copy on the server stays until it is used or expires. */
+    fun closeTransfer() {
+        if (_transferState.value is TransferUiState.Ready) {
+            _transferState.value = TransferUiState.Idle
+        }
+    }
+
+    /** New phone: downloads the data behind the scanned QR code and asks before restoring it. */
     fun onQrScanned(rawText: String?) {
         if (rawText.isNullOrBlank()) {
             showMessage("No QR code found. Nothing was changed.")
             return
         }
-        when (val result = SessionQrCodec.decode(rawText)) {
-            is BackupReadResult.Invalid -> showMessage("${result.reason} Nothing was changed.")
-            is BackupReadResult.Valid -> _pendingRestore.value = result.backup
+        val service: TransferService = transferService ?: run {
+            showMessage("QR transfer isn't available.")
+            return
+        }
+        if (_transferState.value != TransferUiState.Idle) return
+        _transferState.value = TransferUiState.Downloading
+
+        viewModelScope.launch {
+            val result: TransferResult<String> = service.download(rawText)
+            _transferState.value = TransferUiState.Idle
+            when (result) {
+                is TransferResult.Success -> {
+                    onBackupReceived(result.value)
+                    if (_pendingRestore.value != null) {
+                        pendingTransferLink = rawText
+                    }
+                }
+                is TransferResult.Failure -> showMessage("${result.message} Nothing was changed.")
+            }
         }
     }
 
     fun cancelRestore() {
         _pendingRestore.value = null
+        // Not used: the code still works on this or another phone until it expires
+        pendingTransferLink = null
     }
 
     /** Replaces the settings, today's progress and the whole history with the pending backup. */
@@ -514,6 +561,13 @@ class SteppyViewModel(
         applySensorTracking()
         // The streak comes from the restored history, read after the writes above
         refreshStreak()
+
+        // A transfer code works once: remove the copy from the server
+        val usedLink: String? = pendingTransferLink
+        pendingTransferLink = null
+        if (usedLink != null && transferService != null) {
+            viewModelScope.launch { transferService.delete(usedLink) }
+        }
     }
 
     private fun showMessage(message: String) {
@@ -523,11 +577,12 @@ class SteppyViewModel(
     class Factory(
         private val repository: SteppyRepository,
         private val settingsRepository: SettingsRepository,
-        private val history: DailyHistoryRepository
+        private val history: DailyHistoryRepository,
+        private val transferService: TransferService
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return SteppyViewModel(repository, settingsRepository, history) as T
+            return SteppyViewModel(repository, settingsRepository, history, transferService) as T
         }
     }
 }

@@ -1,0 +1,22 @@
+rules_version = '2';
+// Security rules for the Firestore database used by the QR transfer.
+// Paste them in Firebase console -> Firestore Database -> Rules -> Publish.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // QR transfer: one backup per document, readable for 24 hours.
+    // The id is long and random, so only someone with the QR code can read or delete it.
+    match /transfers/{transferId} {
+      allow get: if resource.data.expiresAt > request.time;
+      allow list, update: if false;
+      allow delete: if true;
+      allow create: if transferId.size() >= 32
+        && request.resource.data.keys().hasAll(['payload', 'expiresAt'])
+        && request.resource.data.keys().hasOnly(['payload', 'expiresAt'])
+        && request.resource.data.payload is string
+        && request.resource.data.payload.size() < 500000
+        && request.resource.data.expiresAt is timestamp
+        && request.resource.data.expiresAt < request.time + duration.value(25, 'h');
+    }
+  }
+}
