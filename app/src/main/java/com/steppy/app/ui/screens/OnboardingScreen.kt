@@ -37,7 +37,10 @@ fun OnboardingFlowScreen(
     uiState: SteppyUiState,
     onSaveSetup: (String, MainMotivation, ActivityLevel, Int) -> Unit,
     onSelectMascot: (Mascot) -> Unit,
-    onFinishOnboarding: (manualMode: Boolean) -> Unit
+    onFinishOnboarding: (manualMode: Boolean) -> Unit,
+    /** Turns the 7 pm reminder on, asking for the notification permission when needed. */
+    onTurnOnReminders: () -> Unit = {},
+    onSkipReminders: () -> Unit = {}
 ) {
     var step by remember { mutableIntStateOf(0) }
 
@@ -78,7 +81,17 @@ fun OnboardingFlowScreen(
                 onSelectMascot = onSelectMascot,
                 onContinue = { step = 3 }
             )
-            3 -> PermissionStep(
+            3 -> ReminderStep(
+                onTurnOn = {
+                    onTurnOnReminders()
+                    step = 4
+                },
+                onNotNow = {
+                    onSkipReminders()
+                    step = 4
+                }
+            )
+            4 -> PermissionStep(
                 onPermissionGranted = { onFinishOnboarding(false) },
                 onPermissionDeniedOrSkipped = { onFinishOnboarding(true) }
             )
@@ -490,6 +503,76 @@ private fun PermissionStep(
                 ) {
                     Text(
                         text = "Use manual step logging instead",
+                        color = SteppyTextGray,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReminderStep(
+    onTurnOn: () -> Unit,
+    onNotNow: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = SteppyCardWhite),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "Want a reminder at 7 pm?",
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = SteppyDarkNavy,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "If you haven't reached your goal by 7 pm, Steppy sends you one short reminder. " +
+                        "You can change this anytime in your profile.",
+                    fontSize = 15.sp,
+                    color = SteppyTextGray,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(28.dp))
+                Text(text = "🔔", fontSize = 44.sp)
+                Spacer(modifier = Modifier.height(28.dp))
+
+                Button(
+                    onClick = onTurnOn,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = SteppyDarkNavy),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 54.dp)
+                ) {
+                    Text("Turn on reminders", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                TextButton(
+                    onClick = onNotNow,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text(
+                        text = "Not now",
                         color = SteppyTextGray,
                         fontWeight = FontWeight.SemiBold
                     )

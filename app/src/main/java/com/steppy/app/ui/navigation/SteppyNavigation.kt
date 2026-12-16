@@ -15,6 +15,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.steppy.app.platform.notifications.rememberReminderControls
+import com.steppy.app.platform.notifications.rememberReminderOptIn
 import com.steppy.app.ui.SteppyViewModel
 import com.steppy.app.ui.components.BottomTab
 import com.steppy.app.ui.components.SteppyBottomNavigationBar
@@ -40,11 +41,14 @@ fun SteppyApp(viewModel: SteppyViewModel,
         // Reading the settings takes a few milliseconds; show an empty screen, not onboarding
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
     } else if (!uiState.isOnboardingCompleted) {
+        val reminderOptIn = rememberReminderOptIn(viewModel)
         OnboardingFlowScreen(
             uiState = uiState,
             onSaveSetup = viewModel::saveProfileSetup,
             onSelectMascot = viewModel::selectMascot,
-            onFinishOnboarding = viewModel::completeOnboarding
+            onFinishOnboarding = viewModel::completeOnboarding,
+            onTurnOnReminders = reminderOptIn.onTurnOn,
+            onSkipReminders = reminderOptIn.onNotNow
         )
     } else {
         pendingRestore?.let { backup ->
