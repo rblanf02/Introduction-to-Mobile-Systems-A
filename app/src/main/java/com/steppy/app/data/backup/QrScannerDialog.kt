@@ -1,14 +1,17 @@
 package com.steppy.app.platform.backup
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.view.ViewGroup
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.annotation.OptIn
 import androidx.camera.core.CameraSelector
-import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
@@ -25,13 +28,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.google.mlkit.vision.barcode.BarcodeScannerOptions
-import com.google.mlkit.vision.barcode.BarcodeScanning
-import com.google.mlkit.vision.barcode.common.Barcode
-import com.google.mlkit.vision.common.InputImage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.nio.ByteBuffer
+import java.util.concurrent.Executor
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
-@OptIn(ExperimentalGetImage::class)
+/** Larger pictures are shrunk before reading, so a 12-megapixel photo can't run out of memory. */
+private const val MAX_PICTURE_SIDE_PX = 2048
+
 @Composable
 fun QrScannerDialog(
     onQrDetected: (String) -> Unit,
@@ -39,6 +46,7 @@ fun QrScannerDialog(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -48,14 +56,16 @@ fun QrScannerDialog(
     }
     var handled by remember { mutableStateOf(false) }
 
-    val scanner = remember {
-        val options = BarcodeScannerOptions.Builder()
-            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
-            .build()
-        BarcodeScanning.getClient(options)
-    }
+    val mainExecutor: Executor = remember { ContextCompat.getMainExecutor(context) }
+    val cameraExecutor: ExecutorService = remember { Executors.newSingleThreadExecutor() }
+    var cameraProvider: ProcessCameraProvider? by remember { mutableStateOf(null) }
+
     DisposableEffect(Unit) {
-        onDispose { scanner.close() }
+        onDispose {
+            // The camera is bound to the Activity: without this it stays on after the dialog closes
+            cameraProvider?.unbindAll()
+            cameraExecutor.shutdown()
+        }
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -75,26 +85,19 @@ fun QrScannerDialog(
         ActivityResultContracts.GetContent()
     ) { uri ->
         if (uri == null || handled) return@rememberLauncherForActivityResult
-        try {
-            val image = InputImage.fromFilePath(context, uri)
-            scanner.process(image)
-                .addOnSuccessListener { barcodes ->
-                    val raw = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue
-                    if (!handled) {
-                        handled = true
-                        onQrDetected(raw ?: "")
-                    }
+        scope.launch {
+            // Reading a large picture takes a moment: off the main thread
+            val raw: String? = withContext(Dispatchers.Default) {
+                try {
+                    decodeQrFromPicture(context, uri)
+                } catch (e: Exception) {
+                    null
                 }
-                .addOnFailureListener {
-                    if (!handled) {
-                        handled = true
-                        onQrDetected("")
-                    }
-                }
-        } catch (_: Exception) {
+            }
             if (!handled) {
                 handled = true
-                onQrDetected("")
+                // "" makes the ViewModel show "No QR code found. Nothing was changed."
+                onQrDetected(raw ?: "")
             }
         }
     }
@@ -120,10 +123,13 @@ fun QrScannerDialog(
                                     ViewGroup.LayoutParams.MATCH_PARENT
                                 )
                             }
-                            val cameraExecutor = Executors.newSingleThreadExecutor()
                             val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                             cameraProviderFuture.addListener({
-                                val cameraProvider = cameraProviderFuture.get()
+                                // The dialog was closed before the camera was ready: don't turn it on
+                                if (cameraExecutor.isShutdown) return@addListener
+
+                                val provider: ProcessCameraProvider = cameraProviderFuture.get()
+                                cameraProvider = provider
                                 val preview = Preview.Builder().build().also {
                                     it.surfaceProvider = previewView.surfaceProvider
                                 }
@@ -132,31 +138,26 @@ fun QrScannerDialog(
                                     .build()
                                     .also { imageAnalysis ->
                                         imageAnalysis.setAnalyzer(cameraExecutor) { imageProxy ->
-                                            val mediaImage = imageProxy.image
-                                            if (mediaImage != null && !handled) {
-                                                val input = InputImage.fromMediaImage(
-                                                    mediaImage,
-                                                    imageProxy.imageInfo.rotationDegrees
-                                                )
-                                                scanner.process(input)
-                                                    .addOnSuccessListener { barcodes ->
-                                                        val raw = barcodes
-                                                            .firstOrNull { !it.rawValue.isNullOrBlank() }
-                                                            ?.rawValue
-                                                        if (raw != null && !handled) {
-                                                            handled = true
-                                                            onQrDetected(raw)
+                                            try {
+                                                if (!handled) {
+                                                    val raw: String? = decodeQrFromFrame(imageProxy)
+                                                    if (raw != null) {
+                                                        mainExecutor.execute {
+                                                            if (!handled) {
+                                                                handled = true
+                                                                onQrDetected(raw)
+                                                            }
                                                         }
                                                     }
-                                                    .addOnCompleteListener { imageProxy.close() }
-                                            } else {
+                                                }
+                                            } finally {
                                                 imageProxy.close()
                                             }
                                         }
                                     }
                                 try {
-                                    cameraProvider.unbindAll()
-                                    cameraProvider.bindToLifecycle(
+                                    provider.unbindAll()
+                                    provider.bindToLifecycle(
                                         lifecycleOwner,
                                         CameraSelector.DEFAULT_BACK_CAMERA,
                                         preview,
@@ -165,7 +166,7 @@ fun QrScannerDialog(
                                 } catch (_: Exception) {
                                     // Emulator without virtual camera: gallery import below still works
                                 }
-                            }, ContextCompat.getMainExecutor(ctx))
+                            }, mainExecutor)
                             previewView
                         }
                     )
@@ -193,4 +194,49 @@ fun QrScannerDialog(
             }
         }
     )
+}
+
+/** Reads a QR code from one camera frame, or returns null. Only the brightness plane (Y) is used. */
+private fun decodeQrFromFrame(imageProxy: ImageProxy): String? {
+    val yPlane: ImageProxy.PlaneProxy = imageProxy.planes[0]
+    val buffer: ByteBuffer = yPlane.buffer
+    val luminance = ByteArray(buffer.remaining())
+    buffer.get(luminance)
+    return QrImageDecoder.decodeLuminance(
+        luminance = luminance,
+        rowStride = yPlane.rowStride,
+        width = imageProxy.width,
+        height = imageProxy.height
+    )
+}
+
+/** Reads a QR code from a picture the user picked, or returns null. */
+private fun decodeQrFromPicture(context: Context, uri: Uri): String? {
+    // First only the size, to choose how much to shrink the picture
+    val sizeOnly = BitmapFactory.Options()
+    sizeOnly.inJustDecodeBounds = true
+    context.contentResolver.openInputStream(uri)?.use { input ->
+        BitmapFactory.decodeStream(input, null, sizeOnly)
+    }
+    if (sizeOnly.outWidth <= 0 || sizeOnly.outHeight <= 0) {
+        return null
+    }
+
+    var sampleSize = 1
+    while (maxOf(sizeOnly.outWidth, sizeOnly.outHeight) / sampleSize > MAX_PICTURE_SIDE_PX) {
+        sampleSize = sampleSize * 2
+    }
+    val options = BitmapFactory.Options()
+    options.inSampleSize = sampleSize
+
+    val bitmap: Bitmap = context.contentResolver.openInputStream(uri)?.use { input ->
+        BitmapFactory.decodeStream(input, null, options)
+    } ?: return null
+
+    val width: Int = bitmap.width
+    val height: Int = bitmap.height
+    val pixels = IntArray(width * height)
+    bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+    bitmap.recycle()
+    return QrImageDecoder.decodePixels(pixels, width, height)
 }

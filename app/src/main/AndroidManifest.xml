@@ -5,13 +5,19 @@
     <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
     <!-- Daily reminder (Android 13+ asks the user); the app works the same without it -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- QR transfer scanner; without it the user can still import a picture of the QR code -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Only for the QR transfer (upload / download of the backup); everything else works offline -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.sensor.stepcounter" android:required="false" />
 
+    <!-- No Android Auto Backup: Steppy only uploads data when the user starts a QR transfer.
+         Moving to a new phone uses that QR code. On Android 12+ the device-to-device copy is
+         turned off in data_extraction_rules, because allowBackup="false" doesn't cover it there. -->
     <application
         android:name=".SteppyApplication"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"

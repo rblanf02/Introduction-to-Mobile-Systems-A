@@ -26,6 +26,7 @@ import com.steppy.app.platform.backup.QrCodeGenerator
 import com.steppy.app.platform.backup.QrScannerDialog
 import com.steppy.app.ui.Mascot
 import com.steppy.app.ui.SteppyUiState
+import com.steppy.app.ui.TransferUiState
 import com.steppy.app.ui.components.GoalEditDialog
 import com.steppy.app.ui.components.SteppyTopHeader
 import com.steppy.app.ui.theme.*
@@ -36,7 +37,6 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
 
-@Suppress("UNUSED_PARAMETER")
 @Composable
 fun ProfileScreen(
     uiState: SteppyUiState,
@@ -49,17 +49,18 @@ fun ProfileScreen(
     onAllowNotifications: () -> Unit = {},
     /** Demo only: shows tonight's reminder now. Null hides the button. */
     onSendTestReminder: (() -> Unit)? = null,
-    onBackupToFile: () -> Unit = {},
-    onRestoreFromFile: () -> Unit = {},
-    onExportSessionQr: () -> String = { "" },
-    onSessionQrScanned: (String) -> Unit = {}
+    /** The QR transfer: uploading, showing the QR code or downloading. */
+    transferState: TransferUiState = TransferUiState.Idle,
+    onStartTransfer: () -> Unit = {},
+    onCloseTransfer: () -> Unit = {},
+    onTransferQrScanned: (String) -> Unit = {}
 ) {
     var showGoalDialog by remember { mutableStateOf(false) }
     var showEditProfileDialog by remember { mutableStateOf(false) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
     var showHelpDialog by remember { mutableStateOf(false) }
+    var showDeleteDialog by remember { mutableStateOf(false) }
     val formatter = remember { NumberFormat.getIntegerInstance(Locale.getDefault()) }
-    var qrPayloadToShow by remember { mutableStateOf<String?>(null) }
     var showQrScannerDialog by remember { mutableStateOf(false) }
 
     if (showGoalDialog) {
@@ -70,44 +71,55 @@ fun ProfileScreen(
         )
     }
 
-    qrPayloadToShow?.takeIf { it.isNotBlank() }?.let { payload ->
-        val qrBitmap = remember(payload) { QrCodeGenerator.generate(payload, sizePx = 512) }
-        AlertDialog(
-            onDismissRequest = { qrPayloadToShow = null },
-            title = { Text("Transfer session via QR", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Image(
-                        bitmap = qrBitmap,
-                        contentDescription = "Session transfer QR code for ${uiState.username}",
-                        modifier = Modifier.size(220.dp)
-                    )
-                    Text(
-                        text = "Scan this QR code on another device with Steppy to continue your progress offline (${payload.length} bytes).",
-                        fontSize = 13.sp,
-                        color = SteppyTextGray
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = { qrPayloadToShow = null },
-                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                ) {
-                    Text("Close")
-                }
+    when (transferState) {
+        TransferUiState.Idle -> {
+            // No dialog
+        }
+        TransferUiState.Uploading -> TransferProgressDialog("Creating your transfer code…")
+        TransferUiState.Downloading -> TransferProgressDialog("Downloading your progress…")
+        is TransferUiState.Ready -> {
+            val qrBitmap = remember(transferState.link) {
+                QrCodeGenerator.generate(transferState.link, sizePx = 512)
             }
-        )
+            AlertDialog(
+                onDismissRequest = onCloseTransfer,
+                title = { Text("Transfer to a new phone", fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Image(
+                            bitmap = qrBitmap,
+                            contentDescription = "Transfer QR code for ${uiState.username}",
+                            modifier = Modifier.size(220.dp)
+                        )
+                        Text(
+                            text = "On the new phone, open Steppy → Profile → Scan transfer code. " +
+                                "The code works once, within 24 hours, and both phones need internet. " +
+                                "Only scan it with your own phone.",
+                            fontSize = 13.sp,
+                            color = SteppyTextGray
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = onCloseTransfer,
+                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    ) {
+                        Text("Close")
+                    }
+                }
+            )
+        }
     }
 
     if (showQrScannerDialog) {
         QrScannerDialog(
             onQrDetected = { raw ->
                 showQrScannerDialog = false
-                onSessionQrScanned(raw)
+                onTransferQrScanned(raw)
             },
             onDismiss = { showQrScannerDialog = false }
         )
@@ -122,13 +134,46 @@ fun ProfileScreen(
         )
     }
 
+    if (showDeleteDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteDialog = false },
+            title = { Text("Delete all your data?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Your steps, streak, XP, challenges and settings are erased from this phone, " +
+                        "and Steppy starts again from the welcome screen. This can't be undone."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteDialog = false
+                        onResetAllData()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = SteppyErrorRed),
+                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showDeleteDialog = false },
+                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     if (showPrivacyDialog) {
         AlertDialog(
             onDismissRequest = { showPrivacyDialog = false },
             title = { Text("Privacy & Data Control", fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    "Steppy stores your daily steps, goal, and mascot locally on your device. No weight, BMI, GPS location, or personal accounts are collected.\n\nYou can permanently erase all your local progress at any time."
+                    "Steppy keeps your daily steps, goal, and mascot on this phone. No weight, BMI, GPS location, or personal accounts are collected.\n\nYour data only leaves the phone when you use \"Transfer to a new phone\": a copy is stored online until the new phone downloads it, and the code stops working after 24 hours.\n\nYou can permanently erase all your progress at any time."
                 )
             },
             confirmButton = {
@@ -239,13 +284,6 @@ fun ProfileScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column {
-                SettingsRow(
-                    title = "Language",
-                    trailingText = uiState.language,
-                    onClick = { }
-                )
-                HorizontalDivider(color = SteppyDivider)
-
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -309,13 +347,13 @@ fun ProfileScreen(
                 HorizontalDivider(color = SteppyDivider)
 
                 SettingsRow(
-                    title = "Show session QR",
-                    onClick = { qrPayloadToShow = onExportSessionQr() }
+                    title = "Transfer to a new phone",
+                    onClick = onStartTransfer
                 )
                 HorizontalDivider(color = SteppyDivider)
 
                 SettingsRow(
-                    title = "Scan session QR",
+                    title = "Scan transfer code",
                     onClick = { showQrScannerDialog = true }
                 )
                 HorizontalDivider(color = SteppyDivider)
@@ -336,7 +374,7 @@ fun ProfileScreen(
         Spacer(modifier = Modifier.height(8.dp))
 
         Button(
-            onClick = onResetAllData,
+            onClick = { showDeleteDialog = true },
             shape = RoundedCornerShape(16.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = SteppyMintLight,
@@ -346,7 +384,7 @@ fun ProfileScreen(
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = 54.dp)
         ) {
-            Text("Log out / Reset app", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text("Delete all my data", fontSize = 16.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -491,6 +529,24 @@ fun RestoreConfirmDialog(
                 modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
             ) {
                 Text("Cancel")
+            }
+        }
+    )
+}
+
+/** Shown while the transfer talks to the server; it can't be closed, it ends by itself. */
+@Composable
+private fun TransferProgressDialog(message: String) {
+    AlertDialog(
+        onDismissRequest = {},
+        confirmButton = {},
+        text = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(32.dp))
+                Text(message, fontSize = 16.sp)
             }
         }
     )

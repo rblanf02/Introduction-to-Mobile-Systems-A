@@ -84,3 +84,37 @@ fun rememberReminderControls(viewModel: SteppyViewModel): ReminderControls {
         } else null
     )
 }
+
+/** The onboarding question "Want a reminder at 7 pm?". */
+class ReminderOptIn(
+    val onTurnOn: () -> Unit,
+    val onNotNow: () -> Unit
+)
+
+/**
+ * Turning reminders on asks for POST_NOTIFICATIONS first when needed (Android 13+). If it is
+ * denied, reminders stay off and the app works the same; they can be turned on later in Profile.
+ */
+@Composable
+fun rememberReminderOptIn(viewModel: SteppyViewModel): ReminderOptIn {
+    val context = LocalContext.current
+    val preferences = (context.applicationContext as SteppyApplication).container.platformPreferences
+
+    val launcher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        preferences.setNotificationPermissionAsked()
+        viewModel.toggleReminders(granted)
+    }
+
+    return ReminderOptIn(
+        onTurnOn = {
+            if (NotificationPermission.isGranted(context)) {
+                viewModel.toggleReminders(true)
+            } else {
+                launcher.launch(NotificationPermission.PERMISSION)
+            }
+        },
+        onNotNow = { viewModel.toggleReminders(false) }
+    )
+}
