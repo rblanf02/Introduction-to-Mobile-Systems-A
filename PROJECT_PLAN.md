@@ -164,7 +164,7 @@ Added on 8 Dec 2026: adaptive challenges, estimated distance, optional accounts 
 |---|---|
 | ViewModel / app state (W5) | `TodayViewModel` exposing `StateFlow<TodayUiState>` |
 | Local persistence (W6) | **Room** for daily records and challenges, **DataStore** for goal, nickname, main goal, mascot and settings |
-| Networking (W7) | Separate networking exercise (Walk Weather, see section 4). With the stretch goal, Steppy itself also uses the network for **optional sign-in and cloud backup** |
+| Networking (W7) | **Firebase Auth & Cloud Firestore** for optional sign-in / cloud backup (`users/{uid}`) and QR phone-to-phone transfer (`transfers/{id}`), with offline-first WorkManager sync (see section 4) |
 | Device capability (W8) | **Step counter sensor** (`TYPE_STEP_COUNTER`) + `ACTIVITY_RECOGNITION` permission |
 | Permission fallback (W8) | Permission denied / no sensor → **manual step entry** (days marked as "manual") |
 | Notifications (MVP) | Evening reminder: "1,200 steps left to keep your 12-day streak" — `POST_NOTIFICATIONS` on Android 13+; if denied, the app works normally without reminders |
@@ -174,7 +174,7 @@ Added on 8 Dec 2026: adaptive challenges, estimated distance, optional accounts 
 
 ## 4. Networking — decision
 
-**Original decision (Weeks 4–9): Steppy runs completely locally**, with no backend and no `INTERNET` permission. The Week 7 requirement is covered by a **separate small networking exercise** (Walk Weather, in `:network-exercise`), as the course allows.
+**Original decision (Weeks 4–9): Steppy runs completely locally**, with no backend and no `INTERNET` permission.
 
 **Updated 8 Dec 2026: local-first, with an optional cloud backup (stretch, built).**
 - **The phone stays the source of truth.** Room and DataStore hold all data; every screen works without an account and without a connection.

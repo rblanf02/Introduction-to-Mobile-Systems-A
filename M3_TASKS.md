@@ -83,6 +83,5 @@ Update your rows as you go (status + a short note), so everyone can see where we
 | B8 | QR payload size check with 6 months of data | P0 | ⬜ | Encode/decode tests are in `SessionQrCodecTest` |
 | B9 | Missing edge-case tests (timezone change, long streak through a transfer, partial day restore) | P1 | ⬜ | PROJECT_PLAN §5 "Edge cases to test" |
 | B10 | Test summary + one documented bug fix | P0 | ⬜ | The midnight rollover fix is a good candidate |
-| B11 | Walk Weather: airplane-mode check + Network Inspector screenshot; ask the instructor about Open-Meteo | P0 | ⬜ | For the networking part of the report |
 | B12 | README: user stories, Canva link, build instructions | P0 | ⬜ | Including the JDK 25 requirement |
 | B13 | Privacy check: "Delete my data" removes everything (Room, DataStore, SharedPreferences) | P0 | ⬜ | PROJECT_PLAN §7 |

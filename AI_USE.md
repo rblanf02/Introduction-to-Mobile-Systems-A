@@ -82,4 +82,33 @@ In this phase I continued using Claude to clarify API behaviors, troubleshoot sp
 
 ## Nicholas Antunes — Data & Logic (role B)
 
-*To be written by Nicholas.*
+**Tool:** Claude (Anthropic), used as a consultation, planning, and documentation assistant to brainstorm edge cases, plan unit test coverage, review code quality/design trade-offs, and structure task documentation based on the decisions made by me and the team.
+
+### Weeks 5–9 (Oct–Nov 2026, before M2): Domain logic, local storage, background tasks, and planning docs
+
+| What | What the AI did | What I did / checked |
+|---|---|---|
+| Domain logic & manual DI (`StreakCalculator`, `XpCalculator`, `ChallengeEvaluator`, `GoalPreset`, `AppContainer`) | Helped review class boundaries for pure Kotlin domain logic and brainstorm unit test cases (streak resets, hearts, XP/level thresholds, challenge ordering by main goal) | Decided the rules and formulas with the team, implemented the domain classes and unit tests, and verified all edge cases locally |
+| Local persistence & file backup (Room daily history, DataStore settings migration, `BackupCodec`) | Helped plan test scenarios for Room queries, SharedPreferences-to-DataStore migration, and JSON backup validation/versioning, and reviewed code structure for maintainability | Designed the storage schema and JSON backup contract, implemented the DAOs, DataStore repository, and backup/restore flow, and verified backward-compatible restore tests |
+| Daily lifecycle & platform features (midnight rollover, `MANUAL` fallback, 15-min `StepSnapshotWorker`, 7 pm reminder, debug-only controls) | Helped check Android WorkManager / notification permission edge cases and brainstorm test cases for missed days, sensor-off fallbacks, and before-noon step tracking | Implemented the midnight rollover fix, manual-entry fallback, WorkManager snapshot worker, 7 pm reminder, and debug-only controls; checked behavior and tests |
+| Project plan & M2 task documentation (`PROJECT_PLAN.md`, `M2_TASKS.md`) | Helped draft, organize, and improve the English clarity of task breakdowns and plan updates from our team decisions (e.g., local-first M2 scope, target audience, QR transfer notes) | Made all scope and architecture decisions with the team and verified that every documented task and milestone matched the actual codebase |
+
+### Weeks 12–14 (8–16 Dec 2026, before M3): Adaptive challenges, optional cloud backup, integration, and M3 docs
+
+| Feature / Task | What the AI did | What I did / checked |
+|---|---|---|
+| M3 planning & task documentation (`PROJECT_PLAN.md`, `M3_TASKS.md`, `M3_MY_TASKS.md`) | Structured the M3 feature plan, schedule, and per-task checklists from the decisions I made with Aitor and Rubén, and refined phrasing for readability | Defined task priorities, owners, and go/no-go criteria with the team, and updated the docs whenever scope changed (e.g., dropping optional height X5 on merge) |
+| Adaptive tiered challenges (`ChallengeCatalogue`, X1–X4) | Helped brainstorm scaling edge cases (daily-goal multipliers, XP cap, tier progression) and plan unit tests to cover them | Decided the tier multipliers, XP cap (`5×` tier 1), and SharedPreferences state storage; implemented the changes and verified all unit tests passed |
+| Optional cloud backup, single Firebase setup & offline delete retry (`CloudBackupRepository`, `CloudBackupService`, `CloudBackupWorker`, `CloudDeleteWorker`, `firestore.rules`) | Suggested consolidating both cloud backup (`users/{uid}`) and QR transfer (`transfers/{id}`) into a **single Firebase project** instead of maintaining two separate Firebase projects as originally planned; helped plan the fake-based unit test matrix (offline uploads, restore validation, sign-in dialog error retention, pending offline cloud deletes, `"Last backed up"` formatting) and reviewed code quality and Firestore rule scoping | Agreed with the team on using one shared EU Firebase project (`steppy-2a220`), unified `firestore.rules` and `TransferService` onto it, kept cloud backup optional behind Firebase Auth reusing `BackupCodec`, implemented the flow and unit tests, and verified the rules |
+| Branch integration into `main` (`plan-m3-features`, `cloud-backup`) | Helped check merge edge cases between cloud backup, adaptive challenges, and Aitor's QR transfer / fixed-stride `Distance` | Decided to keep `main`'s fixed `0.75 m` stride (dropping X5 height so backups stay v2) and conditional Firebase plugin loading; merged, built, and ran the full unit test suite |
+
+### What I checked myself
+
+- Ran the full debug unit test suite locally with JDK 25 (`JAVA_HOME=/home/nicholas-antunes/.gradle/jdks/eclipse_adoptium-25-amd64-linux.2 bash ./gradlew --no-daemon testDebugUnitTest --rerun-tasks`): **303 unit tests passed** across 31 test classes (0 failed, 0 skipped).
+- Tested the app end-to-end on the Android emulator: simulated steps, adaptive challenges, visual stability when exceeding the daily goal, notifications, and the full optional cloud account lifecycle (sign in, sign out, backup/restore from cloud, and deleting the account).
+- Reviewed all code, diffs, and `PROJECT_PLAN.md` / `firestore.rules` changes before committing, and verified that the documented tasks and privacy notes match the final merged behavior on `main`.
+
+### Where the AI got things wrong or needed correcting
+
+- When planning the X5 distance feature, it proposed bumping the backup format to version 3 with an optional height field; during integration into `main`, I dropped height and kept backups at version 2 to match the team's simpler fixed `0.75 m` stride decision.
+- During the initial cloud backup review, offline `"Delete my data"` only warned the user without retrying later; after reviewing privacy requirements with the team, I changed it to queue a `CloudDeleteWorker` retry once online and suppress restoring the stale cloud copy in the meantime.
