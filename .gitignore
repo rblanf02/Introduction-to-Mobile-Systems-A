@@ -16,3 +16,6 @@ local.properties
 # OS files
 .DS_Store
 Thumbs.db
+
+# Firebase config: each developer downloads their own from the Firebase console
+app/google-services.json

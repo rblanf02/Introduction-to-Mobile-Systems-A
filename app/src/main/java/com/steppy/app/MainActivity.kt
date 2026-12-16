@@ -30,7 +30,8 @@ class MainActivity : ComponentActivity() {
         SteppyViewModel.Factory(
             container.steppyRepository,
             container.settingsRepository,
-            container.dailyHistoryRepository
+            container.dailyHistoryRepository,
+            container.cloudBackupService
         )
     }
 
@@ -81,5 +82,11 @@ class MainActivity : ComponentActivity() {
         sensorRefreshKey = sensorRefreshKey + 1
         // The app may have stayed open past midnight
         steppyViewModel.checkDayRollover()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // The automatic cloud backup; it waits for a connection and does nothing signed out
+        steppyViewModel.onAppBackgrounded()
     }
 }

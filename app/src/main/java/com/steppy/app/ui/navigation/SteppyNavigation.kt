@@ -28,11 +28,24 @@ fun SteppyApp(viewModel: SteppyViewModel,
     val uiState by viewModel.uiState.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val pendingRestore by viewModel.pendingRestore.collectAsState()
+    val cloudState by viewModel.cloudState.collectAsState()
 
     LaunchedEffect(uiState.statusBannerMessage) {
         uiState.statusBannerMessage?.let { msg ->
             snackbarHostState.showSnackbar(msg)
             viewModel.dismissBanner()
+        }
+    }
+
+    // Shown over any screen, also onboarding: a cloud backup can be offered right after sign-in
+    // or at app start, wherever the user is
+    if (uiState.isLoaded) {
+        pendingRestore?.let { backup ->
+            RestoreConfirmDialog(
+                backup = backup,
+                onConfirm = viewModel::confirmRestore,
+                onDismiss = viewModel::cancelRestore
+            )
         }
     }
 
@@ -47,13 +60,6 @@ fun SteppyApp(viewModel: SteppyViewModel,
             onFinishOnboarding = viewModel::completeOnboarding
         )
     } else {
-        pendingRestore?.let { backup ->
-            RestoreConfirmDialog(
-                backup = backup,
-                onConfirm = viewModel::confirmRestore,
-                onDismiss = viewModel::cancelRestore
-            )
-        }
         val navController = rememberNavController()
         val backStackEntry by navController.currentBackStackEntryAsState()
         val currentRoute = backStackEntry?.destination?.route
@@ -122,7 +128,14 @@ fun SteppyApp(viewModel: SteppyViewModel,
                         onRestoreFromFile = backupFiles.pickRestoreFile,
                         onExportSessionQr = { viewModel.createSessionQrPayload() },
                         onSessionQrScanned = { raw -> viewModel.onQrScanned(raw) },
-                        onUpdateHeight = viewModel::updateHeight
+                        onUpdateHeight = viewModel::updateHeight,
+                        cloudState = cloudState,
+                        onSignIn = viewModel::signIn,
+                        onSignUp = viewModel::signUp,
+                        onBackUpToCloud = viewModel::backUpToCloud,
+                        onRestoreFromCloud = viewModel::restoreFromCloud,
+                        onSignOut = viewModel::signOut,
+                        onDeleteAccount = viewModel::deleteAccount
                     )
                 }
             }

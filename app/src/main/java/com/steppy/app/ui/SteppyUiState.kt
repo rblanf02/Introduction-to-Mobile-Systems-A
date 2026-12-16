@@ -1,5 +1,6 @@
 package com.steppy.app.ui
 
+import com.steppy.app.data.cloud.CloudAccount
 import com.steppy.app.data.repository.ProgressSnapshot
 import com.steppy.app.data.repository.SavedChallenge
 import com.steppy.app.data.settings.UserSettings
@@ -264,3 +265,17 @@ fun defaultWeeklyBars(goal: Int, todaySteps: Int): List<DayBarUi> = listOf(
 /** Every catalogue challenge at tier 1, not active, with no progress. */
 fun catalogueChallenges(dailyGoal: Int, level: ActivityLevel): List<ChallengeUiItem> =
     ChallengeCatalogue.ALL.map { ChallengeUiItem.forTier(it, tier = 1, dailyGoal, level) }
+
+/**
+ * The optional account and cloud backup, for the Profile screen
+ * (PROJECT_PLAN §5 "Cloud backup with an account").
+ *
+ * @param isAvailable false when the app runs without cloud services (then nothing is offered)
+ * @param account the signed-in user, or null when signed out
+ * @param isBusy true while signing in, downloading or deleting, so buttons can wait
+ */
+data class CloudBackupUiState(
+    val isAvailable: Boolean = false,
+    val account: CloudAccount? = null,
+    val isBusy: Boolean = false
+)

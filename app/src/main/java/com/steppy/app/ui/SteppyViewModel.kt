@@ -6,6 +6,11 @@ import androidx.lifecycle.viewModelScope
 import com.steppy.app.data.backup.Backup
 import com.steppy.app.data.backup.BackupCodec
 import com.steppy.app.data.backup.BackupReadResult
+import com.steppy.app.data.cloud.AccountActionResult
+import com.steppy.app.data.cloud.AuthResult
+import com.steppy.app.data.cloud.CloudBackupService
+import com.steppy.app.data.cloud.CloudDownloadResult
+import com.steppy.app.data.cloud.CloudUploadResult
 import com.steppy.app.data.local.StepSource
 import com.steppy.app.data.repository.DailyHistoryRepository
 import com.steppy.app.data.repository.SteppyRepository
@@ -39,6 +44,8 @@ class SteppyViewModel(
     private val repository: SteppyRepository,
     private val settingsRepository: SettingsRepository,
     private val history: DailyHistoryRepository,
+    /** The optional account and cloud backup; null runs the app without them. */
+    private val cloud: CloudBackupService? = null,
     private val timeOfDay: () -> LocalTime = { LocalTime.now() },
     private val today: () -> LocalDate = { LocalDate.now() }
 ) : ViewModel() {
@@ -60,6 +67,22 @@ class SteppyViewModel(
     /** A valid backup file the user picked, waiting for them to confirm the restore. */
     val pendingRestore: StateFlow<Backup?> = _pendingRestore.asStateFlow()
 
+    /** The account whose cloud backup waits in [pendingRestore]; null for a file or QR restore. */
+    private var pendingCloudUid: String? = null
+
+    private val _cloudState = MutableStateFlow(
+        CloudBackupUiState(isAvailable = cloud != null, account = cloud?.currentAccount?.value)
+    )
+
+    /** The optional account and cloud backup (PROJECT_PLAN §5 "Cloud backup with an account"). */
+    val cloudState: StateFlow<CloudBackupUiState> = _cloudState.asStateFlow()
+
+    /** Cloud calls still running; the cloud state is busy while it is above 0. */
+    private var cloudCallsRunning = 0
+
+    /** The account whose cloud backup is being downloaded, so it is checked once at a time. */
+    private var checkingUid: String? = null
+
     /** Streak and hearts at the end of the day before [StreakBase.date], read from the history. */
     private data class StreakBase(val date: LocalDate, val state: StreakState)
 
@@ -77,6 +100,7 @@ class SteppyViewModel(
             rollOverIfNewDay()
             applySensorTracking()
             refreshStreak()
+            observeCloudAccount()
         }
     }
 
@@ -425,6 +449,11 @@ class SteppyViewModel(
         }
     }
 
+    /**
+     * Deletes all local data. Signed in, the cloud backup is deleted too; that needs a
+     * connection, so offline the local data is still deleted at once and the message says the
+     * cloud copy is still there and to try again online.
+     */
     fun resetAllData() {
         repository.clearAllData()
         _uiState.value = SteppyUiState(isLoaded = true, todayDate = today())
@@ -436,6 +465,7 @@ class SteppyViewModel(
         viewModelScope.launch {
             historyLock.withLock { history.clearAll() }
         }
+        cloud?.let { deleteCloudBackup(it) }
     }
 
     /**
@@ -472,8 +502,14 @@ class SteppyViewModel(
         }
         when (val result = BackupCodec.decode(text)) {
             is BackupReadResult.Invalid -> showMessage("${result.reason} Nothing was changed.")
-            is BackupReadResult.Valid -> _pendingRestore.value = result.backup
+            is BackupReadResult.Valid -> offerRestore(result.backup)
         }
+    }
+
+    /** Waits in [pendingRestore] for the user to confirm. [cloudUid] is set for a cloud backup. */
+    private fun offerRestore(backup: Backup, cloudUid: String? = null) {
+        pendingCloudUid = cloudUid
+        _pendingRestore.value = backup
     }
 
     fun createSessionQrPayload(): String {
@@ -497,18 +533,21 @@ class SteppyViewModel(
         }
         when (val result = SessionQrCodec.decode(rawText)) {
             is BackupReadResult.Invalid -> showMessage("${result.reason} Nothing was changed.")
-            is BackupReadResult.Valid -> _pendingRestore.value = result.backup
+            is BackupReadResult.Valid -> offerRestore(result.backup)
         }
     }
 
+    /** Keeps the current data. Declining a cloud backup lets the next upload replace it. */
     fun cancelRestore() {
         _pendingRestore.value = null
+        takePendingCloudUid()?.let { markCloudRestoreDecided(it) }
     }
 
     /** Replaces the settings, today's progress and the whole history with the pending backup. */
     fun confirmRestore() {
         val backup = _pendingRestore.value ?: return
         _pendingRestore.value = null
+        takePendingCloudUid()?.let { markCloudRestoreDecided(it) }
 
         val restored = SteppyUiState(isLoaded = true)
             .withSettings(backup.settings)
@@ -533,6 +572,171 @@ class SteppyViewModel(
         refreshStreak()
     }
 
+    private fun takePendingCloudUid(): String? = pendingCloudUid.also { pendingCloudUid = null }
+
+    private fun markCloudRestoreDecided(uid: String) {
+        val cloud = cloud ?: return
+        viewModelScope.launch { cloud.onRestoreDecided(uid) }
+    }
+
+    /** Drops a cloud backup offer, when its account signs out or is deleted. */
+    private fun dropCloudRestoreOffer() {
+        if (takePendingCloudUid() != null) _pendingRestore.value = null
+    }
+
+    /**
+     * Follows the signed-in account. When this phone hasn't offered the account's cloud backup
+     * for restore yet (after sign-in on a new phone, or a check that failed offline), it is
+     * offered now; uploads wait until the user has restored or declined it.
+     */
+    private fun observeCloudAccount() {
+        val cloud = cloud ?: return
+        viewModelScope.launch {
+            cloud.currentAccount.collect { account ->
+                _cloudState.update { it.copy(account = account) }
+                if (account != null && !cloud.isRestoreDecided(account.uid)) {
+                    offerCloudRestore(cloud, account.uid, isAutomatic = true)
+                }
+            }
+        }
+    }
+
+    /**
+     * Downloads [uid]'s cloud backup and offers it through the same confirmation as a file
+     * restore; any problem leaves the data unchanged and says why.
+     *
+     * @param isAutomatic true for the check after sign-in: then "no backup" says nothing
+     */
+    private suspend fun offerCloudRestore(cloud: CloudBackupService, uid: String, isAutomatic: Boolean) {
+        if (checkingUid == uid) return
+        checkingUid = uid
+        val result = try {
+            whileCloudBusy { cloud.downloadForRestore(uid) }
+        } finally {
+            checkingUid = null
+        }
+        when (result) {
+            is CloudDownloadResult.Found -> offerRestore(result.snapshot.backup, cloudUid = uid)
+            CloudDownloadResult.NotFound -> if (!isAutomatic) {
+                showMessage("There is no cloud backup for this account yet. Nothing was changed.")
+            }
+            is CloudDownloadResult.Invalid -> showMessage(
+                "The cloud backup can't be restored: ${result.reason} Nothing was changed; the next backup replaces it."
+            )
+            is CloudDownloadResult.Error -> showMessage(
+                if (isAutomatic) "Couldn't check for a cloud backup. ${result.message}"
+                else "${result.message} Nothing was changed."
+            )
+        }
+    }
+
+    private suspend fun <T> whileCloudBusy(block: suspend () -> T): T {
+        cloudCallsRunning++
+        _cloudState.update { it.copy(isBusy = true) }
+        try {
+            return block()
+        } finally {
+            cloudCallsRunning--
+            _cloudState.update { it.copy(isBusy = cloudCallsRunning > 0) }
+        }
+    }
+
+    /** Creates an account; the email and password are checked by the account repository. */
+    fun signUp(email: String, password: String) = authenticate { it.signUp(email, password) }
+
+    /** Signs in; a cloud backup this phone hasn't offered yet is then offered for restore. */
+    fun signIn(email: String, password: String) = authenticate { it.signIn(email, password) }
+
+    private fun authenticate(action: suspend (CloudBackupService) -> AuthResult) {
+        val cloud = cloud ?: return
+        viewModelScope.launch {
+            when (val result = whileCloudBusy { action(cloud) }) {
+                is AuthResult.Success ->
+                    showMessage("Signed in as ${result.account.email ?: "your account"}.")
+                is AuthResult.Error -> showMessage(result.message)
+            }
+        }
+    }
+
+    /** Signs out; the data stays on this phone and a waiting upload is dropped. */
+    fun signOut() {
+        val cloud = cloud ?: return
+        dropCloudRestoreOffer()
+        viewModelScope.launch {
+            cloud.signOut()
+            showMessage("Signed out. Your data stays on this phone.")
+        }
+    }
+
+    /** "Restore from cloud": the same confirm-then-replace path as a file restore. */
+    fun restoreFromCloud() {
+        val cloud = cloud ?: return
+        val account = cloud.currentAccount.value
+        if (account == null) {
+            showMessage("Sign in to restore from the cloud. Nothing was changed.")
+            return
+        }
+        viewModelScope.launch { offerCloudRestore(cloud, account.uid, isAutomatic = false) }
+    }
+
+    /**
+     * "Back up now": uploads as soon as there is a connection. If this phone hasn't offered the
+     * account's cloud backup for restore yet, that comes first and nothing is uploaded now.
+     */
+    fun backUpToCloud() {
+        val cloud = cloud ?: return
+        val account = cloud.currentAccount.value
+        if (account == null) {
+            showMessage("Sign in to back up to the cloud.")
+            return
+        }
+        viewModelScope.launch {
+            if (!cloud.isRestoreDecided(account.uid)) {
+                offerCloudRestore(cloud, account.uid, isAutomatic = true)
+                // A backup was found and is offered, or the check failed: no upload yet
+                if (!cloud.isRestoreDecided(account.uid)) return@launch
+            }
+            if (cloud.scheduleUpload()) {
+                showMessage("Cloud backup started. It finishes as soon as you're online.")
+            }
+        }
+    }
+
+    /**
+     * The app went to the background: the automatic cloud upload, when signed in. The worker
+     * sends nothing before onboarding ends or before the cloud backup was offered for restore.
+     */
+    fun onAppBackgrounded() {
+        cloud?.scheduleUpload()
+    }
+
+    /** Deletes the cloud backup and the account; the data on this phone stays. */
+    fun deleteAccount() {
+        val cloud = cloud ?: return
+        dropCloudRestoreOffer()
+        viewModelScope.launch {
+            when (val result = whileCloudBusy { cloud.deleteAccount() }) {
+                AccountActionResult.Success ->
+                    showMessage("Your account and its cloud backup were deleted. Your data stays on this phone.")
+                is AccountActionResult.Error -> showMessage(result.message)
+            }
+        }
+    }
+
+    private fun deleteCloudBackup(cloud: CloudBackupService) {
+        dropCloudRestoreOffer()
+        viewModelScope.launch {
+            when (val result = whileCloudBusy { cloud.deleteBackup() }) {
+                CloudUploadResult.Success ->
+                    showMessage("Your data was deleted from this phone and from the cloud.")
+                is CloudUploadResult.Error -> showMessage(
+                    "Your data was deleted from this phone, but not yet from the cloud. ${result.message}"
+                )
+                CloudUploadResult.SignedOut, CloudUploadResult.AwaitingRestoreDecision -> Unit
+            }
+        }
+    }
+
     private fun showMessage(message: String) {
         _uiState.update { it.copy(statusBannerMessage = message) }
     }
@@ -540,11 +744,12 @@ class SteppyViewModel(
     class Factory(
         private val repository: SteppyRepository,
         private val settingsRepository: SettingsRepository,
-        private val history: DailyHistoryRepository
+        private val history: DailyHistoryRepository,
+        private val cloud: CloudBackupService?
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return SteppyViewModel(repository, settingsRepository, history) as T
+            return SteppyViewModel(repository, settingsRepository, history, cloud) as T
         }
     }
 }

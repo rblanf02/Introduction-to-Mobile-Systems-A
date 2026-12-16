@@ -21,11 +21,14 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.steppy.app.data.backup.Backup
+import com.steppy.app.data.cloud.CloudCredentials
 import com.steppy.app.platform.backup.QrCodeGenerator
 import com.steppy.app.platform.backup.QrScannerDialog
+import com.steppy.app.ui.CloudBackupUiState
 import com.steppy.app.ui.Mascot
 import com.steppy.app.ui.DistanceText
 import com.steppy.app.ui.SteppyUiState
@@ -57,7 +60,15 @@ fun ProfileScreen(
     onExportSessionQr: () -> String = { "" },
     onSessionQrScanned: (String) -> Unit = {},
     /** Saves the optional height in cm, or clears it with null (PROJECT_PLAN §5 "Estimated distance"). */
-    onUpdateHeight: (Int?) -> Unit = {}
+    onUpdateHeight: (Int?) -> Unit = {},
+    /** The optional account and cloud backup (PROJECT_PLAN §5 "Cloud backup with an account"). */
+    cloudState: CloudBackupUiState = CloudBackupUiState(),
+    onSignIn: (email: String, password: String) -> Unit = { _, _ -> },
+    onSignUp: (email: String, password: String) -> Unit = { _, _ -> },
+    onBackUpToCloud: () -> Unit = {},
+    onRestoreFromCloud: () -> Unit = {},
+    onSignOut: () -> Unit = {},
+    onDeleteAccount: () -> Unit = {}
 ) {
     var showGoalDialog by remember { mutableStateOf(false) }
     var showEditProfileDialog by remember { mutableStateOf(false) }
@@ -67,6 +78,23 @@ fun ProfileScreen(
     var qrPayloadToShow by remember { mutableStateOf<String?>(null) }
     var showQrScannerDialog by remember { mutableStateOf(false) }
     var showHeightDialog by remember { mutableStateOf(false) }
+    var showSignInDialog by remember { mutableStateOf(false) }
+    var showDeleteAccountDialog by remember { mutableStateOf(false) }
+
+    if (showSignInDialog) {
+        CloudSignInDialog(
+            onDismiss = { showSignInDialog = false },
+            onSignIn = onSignIn,
+            onSignUp = onSignUp
+        )
+    }
+
+    if (showDeleteAccountDialog) {
+        DeleteAccountDialog(
+            onDismiss = { showDeleteAccountDialog = false },
+            onConfirm = onDeleteAccount
+        )
+    }
 
     if (showHeightDialog) {
         HeightEditDialog(
@@ -142,7 +170,7 @@ fun ProfileScreen(
             title = { Text("Privacy & Data Control", fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    "Steppy stores your daily steps, goal, and mascot locally on your device. No weight, BMI, GPS location, or personal accounts are collected.\n\nYou can permanently erase all your local progress at any time."
+                    "Steppy stores your daily steps, goal, and mascot locally on your device. No weight, BMI or GPS location is collected. An email address is only used if you create the optional cloud backup account.\n\nYou can permanently erase all your local progress at any time. When you are signed in, the cloud backup is deleted too."
                 )
             },
             confirmButton = {
@@ -354,6 +382,17 @@ fun ProfileScreen(
             }
         }
 
+        if (cloudState.isAvailable) {
+            CloudBackupCard(
+                cloudState = cloudState,
+                onSignInClick = { showSignInDialog = true },
+                onBackUpToCloud = onBackUpToCloud,
+                onRestoreFromCloud = onRestoreFromCloud,
+                onSignOut = onSignOut,
+                onDeleteAccountClick = { showDeleteAccountDialog = true }
+            )
+        }
+
         Spacer(modifier = Modifier.height(8.dp))
 
         Button(
@@ -376,13 +415,14 @@ fun ProfileScreen(
 private fun SettingsRow(
     title: String,
     trailingText: String? = null,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 56.dp)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 20.dp, vertical = 14.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
@@ -391,7 +431,7 @@ private fun SettingsRow(
             text = title,
             fontSize = 16.sp,
             fontWeight = FontWeight.SemiBold,
-            color = SteppyDarkNavy
+            color = if (enabled) SteppyDarkNavy else SteppyTextGray
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (trailingText != null) {
@@ -511,6 +551,204 @@ private fun HeightEditDialog(
                 modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
             ) {
                 Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            ) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+/**
+ * The optional account and cloud backup in Profile (PROJECT_PLAN §5 "Cloud backup with an
+ * account", §7). Says what is uploaded before any sign-in; the buttons wait while [cloudState]
+ * is busy.
+ */
+@Composable
+private fun CloudBackupCard(
+    cloudState: CloudBackupUiState,
+    onSignInClick: () -> Unit,
+    onBackUpToCloud: () -> Unit,
+    onRestoreFromCloud: () -> Unit,
+    onSignOut: () -> Unit,
+    onDeleteAccountClick: () -> Unit
+) {
+    val account = cloudState.account
+    val enabled = !cloudState.isBusy
+
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = SteppyCardWhite),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column {
+            Column(
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "Cloud backup (optional)",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = SteppyDarkNavy
+                )
+                Text(
+                    text = CLOUD_BACKUP_EXPLANATION,
+                    fontSize = 13.sp,
+                    color = SteppyTextGray
+                )
+                if (account != null) {
+                    Text(
+                        text = "Signed in as ${account.email ?: "your account"}",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = SteppyTealDark
+                    )
+                }
+                if (cloudState.isBusy) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { contentDescription = "Cloud backup is working, please wait" }
+                    )
+                }
+            }
+            HorizontalDivider(color = SteppyDivider)
+
+            if (account == null) {
+                SettingsRow(
+                    title = "Sign in / create account",
+                    enabled = enabled,
+                    onClick = onSignInClick
+                )
+            } else {
+                SettingsRow(title = "Back up now", enabled = enabled, onClick = onBackUpToCloud)
+                HorizontalDivider(color = SteppyDivider)
+                SettingsRow(title = "Restore from cloud", enabled = enabled, onClick = onRestoreFromCloud)
+                HorizontalDivider(color = SteppyDivider)
+                SettingsRow(title = "Sign out", enabled = enabled, onClick = onSignOut)
+                HorizontalDivider(color = SteppyDivider)
+                SettingsRow(title = "Delete account", enabled = enabled, onClick = onDeleteAccountClick)
+            }
+        }
+    }
+}
+
+/** What the cloud backup uploads and why, shown before an account is created (PROJECT_PLAN §7). */
+private const val CLOUD_BACKUP_EXPLANATION =
+    "Steppy works fully without an account. If you sign in, your backup (settings, progress and " +
+            "full step history, the same as a backup file) is copied to a private cloud copy in " +
+            "the EU that only you can read, so you can restore it on a new phone. It is used for " +
+            "nothing else. Without an account, nothing leaves this phone."
+
+/**
+ * Email and password for the optional account. The buttons are enabled once
+ * [CloudCredentials.canSubmit] accepts the fields; sign-in errors appear in the banner.
+ */
+@Composable
+private fun CloudSignInDialog(
+    onDismiss: () -> Unit,
+    onSignIn: (String, String) -> Unit,
+    onSignUp: (String, String) -> Unit
+) {
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    val canSubmit = CloudCredentials.canSubmit(email, password)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Sign in / create account", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(CLOUD_BACKUP_EXPLANATION, fontSize = 14.sp)
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it },
+                    label = { Text("Email") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email)
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Password") },
+                    supportingText = {
+                        Text("At least ${CloudCredentials.MIN_PASSWORD_LENGTH} characters")
+                    },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
+                )
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(
+                    onClick = {
+                        onSignUp(email, password)
+                        onDismiss()
+                    },
+                    enabled = canSubmit,
+                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                ) {
+                    Text("Create account")
+                }
+                Button(
+                    onClick = {
+                        onSignIn(email, password)
+                        onDismiss()
+                    },
+                    enabled = canSubmit,
+                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                ) {
+                    Text("Sign in")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            ) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+/** Asks before the account and its cloud backup are deleted; the data on this phone stays. */
+@Composable
+private fun DeleteAccountDialog(
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Delete your account?", fontWeight = FontWeight.Bold) },
+        text = {
+            Text(
+                "Your account and its cloud backup will be deleted from the server. " +
+                        "The data on this phone stays. This needs an internet connection and can't be undone."
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onConfirm()
+                    onDismiss()
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = SteppyErrorRed),
+                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            ) {
+                Text("Delete account")
             }
         },
         dismissButton = {

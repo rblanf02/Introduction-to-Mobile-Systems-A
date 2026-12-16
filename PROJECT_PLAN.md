@@ -140,7 +140,7 @@ The main goal chosen in Setup orders the suggested challenges (e.g. "Build a str
 |---|---|
 | ViewModel / app state (W5) | `TodayViewModel` exposing `StateFlow<TodayUiState>` |
 | Local persistence (W6) | **Room** for daily records and challenges, **DataStore** for goal, nickname, main goal, mascot and settings |
-| Networking (W7) | **Not used by the app** — Steppy runs completely locally; the Week 7 requirement is covered by a separate small networking exercise (see section 4) |
+| Networking (W7) | Separate networking exercise (Walk Weather, see section 4). With the stretch goal, Steppy itself also uses the network for **optional sign-in and cloud backup** |
 | Device capability (W8) | **Step counter sensor** (`TYPE_STEP_COUNTER`) + `ACTIVITY_RECOGNITION` permission |
 | Permission fallback (W8) | Permission denied / no sensor → **manual step entry** (days marked as "manual") |
 | Notifications (MVP) | Evening reminder: "1,200 steps left to keep your 12-day streak" — `POST_NOTIFICATIONS` on Android 13+; if denied, the app works normally without reminders |
@@ -150,11 +150,15 @@ The main goal chosen in Setup orders the suggested challenges (e.g. "Build a str
 
 ## 4. Networking — decision
 
-**Decision: Steppy runs completely locally.** Sharing and the friend leaderboard are out of scope, so there is no backend, no remote data and no `INTERNET` permission.
+**Original decision (Weeks 4–9): Steppy runs completely locally**, with no backend and no `INTERNET` permission. The Week 7 requirement is covered by a **separate small networking exercise** (Walk Weather, in `:network-exercise`), as the course allows.
 
-- The challenge catalogue is **built into the app** (a bundled list), so it always works offline.
-- The course still asks for a network interaction in Week 7 → we complete a **separate small networking exercise**, as the course allows, outside the Steppy app.
-- Benefit for privacy and the demo: the app behaves the same with or without a connection (airplane mode changes nothing).
+**Updated 8 Dec 2026: local-first, with an optional cloud backup (stretch; go decided, built on its own branch).**
+- **The phone stays the source of truth.** Room and DataStore hold all data; every screen works without an account and without a connection.
+- **Signing in is optional** (Firebase Auth, email + password). A signed-in user's backup (the same content as the JSON file backup) is copied to Cloud Firestore; nothing else is sent. This is why the app now has the `INTERNET` permission.
+- **Airplane mode still changes nothing** for the user: uploads wait in WorkManager (network constraint) and run when the connection returns.
+- The challenge catalogue (and the adaptive targets) stay **built into the app**, so challenges always work offline.
+- Sharing and the friend leaderboard stay out of scope: the cloud data is private to each user.
+- **If the cloud backup is not working end to end by the go/no-go date (§9), it is dropped**, the `INTERNET` permission is removed again, and the original decision stands.
 
 ---
 
@@ -170,6 +174,7 @@ The main goal chosen in Setup orders the suggested challenges (e.g. "Build a str
 - WorkManager (periodic step snapshots, daily reminder)
 - kotlinx.serialization (backup file, QR payload)
 - ZXing `core` (QR generation) + Google Code Scanner (QR scanning)
+- *Stretch:* Firebase Authentication (email + password) and Cloud Firestore (cloud backup), Firestore region in the EU (`europe-central2`)
 - Manual dependency injection (no Hilt, to keep it simple)
 
 ### Architecture
@@ -279,7 +284,7 @@ Pure Kotlin in `domain/ChallengeTargets.kt`, with the per-challenge numbers in `
 
 ### Data backup and transfer
 
-Since there is no server, data must be moved to a new phone manually. There are two options:
+Without an account, there is no server, so data must be moved to a new phone manually. There are two options (a third, the optional cloud backup, is described below):
 
 | | QR code transfer | JSON file backup |
 |---|---|---|
@@ -306,6 +311,18 @@ Since there is no server, data must be moved to a new phone manually. There are 
 - *Profile → Backup to file* saves a JSON file with the **full history** using the system file picker (Storage Access Framework — no storage permission needed).
 - *Profile → Restore from file* restores it.
 - Works even when the old phone is lost or broken, as long as the file was saved.
+
+**3. Cloud backup with an account (added 8 Dec, stretch)**
+- Optional Firebase Auth account (email + password, `AccountRepository`); no feature needs it. **Profile → Cloud backup (optional)** explains what is uploaded and why, then offers *Sign in / create account* (an email + password dialog with a masked password; its buttons are enabled once `CloudCredentials` accepts the fields, the same rules the account repository checks again; errors show in the banner). Signed in, it shows the account email, *Back up now*, *Restore from cloud*, *Sign out* and *Delete account* (behind a confirmation that the cloud copy is deleted too), with a progress bar while a cloud call runs.
+- **What is uploaded:** the same content as the JSON backup (`BackupCodec` JSON with settings, progress and the full history), stored in Firestore at `users/{uid}` with exactly four fields: `uid`, `backupJson`, `formatVersion` (the `BackupCodec` version) and `updatedAt` (server time).
+- **Validation:** `CloudBackupRepository` checks the JSON with `BackupCodec.decode` before uploading and again after downloading, so a damaged or edited cloud copy is refused before anything uses it. Uploads are capped at 900,000 characters, under Firestore's 1 MiB document limit.
+- **When:** `CloudBackupWorker`, a one-time WorkManager job with a `CONNECTED` network constraint (like `StepSnapshotWorker`), builds the backup from the saved data and uploads it; a newer request replaces a waiting one. Signed out, or before onboarding is finished, it sends nothing (so a fresh install never overwrites a good cloud copy with empty data). No connection or a busy server → retry with backoff. It is enqueued automatically each time the app goes to the background while signed in (`MainActivity.onStop`), and by *Back up now*; signing out cancels a waiting upload. A "Last backed up …" line in Profile is planned.
+- **New phone first:** no upload runs for an account until this phone has offered that account's cloud backup for restore. After sign-in (or at app start, if a check failed offline) the app downloads it: a valid backup opens the same "Replace your current progress?" confirmation as a file restore, over whichever screen is open (onboarding included); restoring or declining it allows uploads. No backup, or one that can't be read (the reason is shown), allows uploads straight away. The account this was decided for is stored on the phone (`CloudRestoreCheckStore`, SharedPreferences `steppy_cloud`) and checked by the uploader itself, so a waiting job can't bypass it. It is device state, not in the file backup, and is cleared on sign-out and by "Delete my data".
+- **Local copy:** Firestore runs with an in-memory cache only, so it keeps no second copy of the step history on the phone that "Delete my data" would miss. A download always reads from the server.
+- **Security rules** (`firestore.rules`): each signed-in user can read, write and delete only their own document; the fields, types and sizes above are enforced; everything else is denied.
+- **Restoring:** *Restore from cloud* downloads the backup (always from the server) and uses the same validation, confirmation and error messages as a file restore. No backup, an invalid one, no connection or being signed out each show a message and change nothing.
+- **Deleting:** "Delete my data" deletes the local data at once and, when signed in, the cloud document too. Deleting in the cloud needs a connection: offline the local data is still deleted, the message says the cloud copy is still there, and the next check offers it again until "Delete my data" is repeated online. "Delete account" deletes the Firestore document first, then the Firebase account; offline nothing is deleted. If Firebase asks for a recent sign-in, the document is already gone, the user is signed out and asked to sign in again and repeat it. Signing out keeps all data on the phone. The `CloudBackupService` holds these rules; the Profile buttons above only call it.
+- **Conflicts:** no live sync between two phones. The cloud copy is a backup; restoring replaces local data, after confirmation.
 
 **Both imports** validate the data first (version, checksum, value ranges); invalid, corrupted or empty data shows an error and leaves existing data unchanged. They always ask for confirmation ("This will replace your current progress") before overwriting.
 
@@ -352,12 +369,15 @@ Additional check (mentioned on the "Mobile for Social Good" slide):
 ## 7. Privacy
 
 - Data collected: daily step counts (total and before noon), goal, username, main goal, activity level, mascot choice, reminder time, challenge progress, and an optional height (only for the estimated distance).
-- No full names, emails, location, weight, or other health data in the MVP. Height is optional: if it is not set, the distance uses a default stride.
-- All data stored locally (Room/DataStore); the app has no network access at all (no `INTERNET` permission).
-- "Backup to file" saves the user's data to a file they choose; nothing is uploaded by the app.
+- No full names, location, weight, or other health data in the MVP. Height is optional: if it is not set, the distance uses a default stride.
+- An email address is collected **only if the user creates an account** (stretch).
+- All data is stored locally (Room/DataStore). Without an account, the app sends nothing over the network.
+- **With an account (stretch):** the user's backup (settings, progress and full step history, the same content as "Backup to file") is copied to Firestore at `users/{uid}` in an EU region (`europe-central2`), readable only by that user (security rules). Step history is health-related personal data under the GDPR, so: sign-in is optional, the sign-in area in Profile says exactly what is uploaded and why before the account is created, the data is used for nothing else, Firestore keeps no copy on the phone (in-memory cache only), and "Delete account" removes it from the server ("Delete my data" also deletes the cloud copy when signed in; both need a connection and say so when offline). No upload replaces an account's cloud backup on a new phone before the user was offered to restore it.
+- Permissions: `ACTIVITY_RECOGNITION`, `POST_NOTIFICATIONS`, `CAMERA` (QR scanner), and `INTERNET` (only used for the optional account and cloud backup).
+- "Backup to file" saves the user's data to a file they choose; it is not uploaded.
 - "Restore from file" and QR import validate the data first and ask for confirmation before replacing existing data.
 - The QR transfer code contains the user's last 6 months of steps and their progress: it is only shown after the user taps "Transfer", with a note to scan it only with their own phone.
-- A "Delete my data" option in Profile removes all local data.
+- A "Delete my data" option in Profile removes all local data and, when signed in, the cloud backup.
 - Demonstration data uses fictional usernames and is labelled as test data.
 - If weight/BMI are added later, they count as sensitive health data and must be optional, stored only locally, and included in the deletion option.
 
