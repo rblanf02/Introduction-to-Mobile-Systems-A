@@ -162,7 +162,18 @@ fun ProgressScreen(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = if (uiState.hasNoStepsYet) {
+                        "No steps yet. Each day fills in as you walk."
+                    } else {
+                        "${formatter.format(uiState.weekSteps)} steps · goal met on ${uiState.weeklyActiveDays} of 7 days"
+                    },
+                    fontSize = 13.sp,
+                    color = SteppyTextGray
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
 
                 Row(
                     modifier = Modifier
@@ -183,8 +194,13 @@ fun ProgressScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .semantics(mergeDescendants = true) {
-                                    val status = if (day.goalMet) "Goal met" else "Goal not met"
-                                    contentDescription = "${day.fullDayName}: ${day.steps} steps, $status"
+                                    contentDescription = if (day.isFuture) {
+                                        "${day.fullDayName}: still to come"
+                                    } else {
+                                        val status = if (day.goalMet) "goal met" else "goal not met"
+                                        val todayText = if (day.isToday) " (today)" else ""
+                                        "${day.fullDayName}$todayText: ${day.steps} steps, $status"
+                                    }
                                 }
                         ) {
                             if (day.goalMet) {

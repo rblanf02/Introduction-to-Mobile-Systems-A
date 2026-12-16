@@ -7,10 +7,17 @@ import com.steppy.app.domain.ChallengeCatalogue
 import com.steppy.app.domain.ChallengeDefinition
 import com.steppy.app.domain.ChallengeProgressInputs
 import com.steppy.app.domain.ChallengeState
+import com.steppy.app.domain.DayProgress
+import com.steppy.app.domain.Distance
 import com.steppy.app.domain.LevelProgress
 import com.steppy.app.domain.MainMotivation
 import com.steppy.app.domain.XpCalculator
+import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import java.time.temporal.TemporalAdjusters
+import java.util.Locale
 
 enum class Mascot(val displayName: String, val emoji: String) {
     SLOTH("Sloth", "🦥"),
@@ -61,23 +68,36 @@ fun List<ChallengeUiItem>.withChallengeStates(states: List<ChallengeState>): Lis
     }
 }
 
+/** One day of this week in the Progress chart. */
 data class DayBarUi(
+    /** Short day name, such as "Mon". */
     val dayLabel: String,
     val fullDayName: String,
     val steps: Int,
+    /** The goal that applied on that day. */
     val goal: Int,
-    val isToday: Boolean = false
+    val isToday: Boolean = false,
+    /** A day later this week: nothing to show yet. */
+    val isFuture: Boolean = false
 ) {
-    val goalMet: Boolean get() = steps >= goal
-    val fillFraction: Float get() = if (goal > 0) (steps.toFloat() / goal).coerceIn(0.12f, 1f) else 0.12f
+    val goalMet: Boolean get() = !isFuture && goal > 0 && steps >= goal
+
+    /** How full the bar is: empty with no steps, and a small part at least once there are some. */
+    val fillFraction: Float
+        get() {
+            if (isFuture || goal <= 0 || steps <= 0) return 0f
+            return (steps.toFloat() / goal).coerceIn(0.08f, 1f)
+        }
 }
+
+/** "Tuesday, December 15": the date under every screen title. */
+private val DATE_LABEL_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEE, MMMM d", Locale.ENGLISH)
 
 data class SteppyUiState(
     /** False until the settings have been read from storage; nothing is shown or saved before. */
     val isLoaded: Boolean = false,
     val isOnboardingCompleted: Boolean = false,
     val username: String = "Walker",
-    val dateLabel: String = "Tuesday, May 21",
     val motivation: MainMotivation = MainMotivation.MOVE_MORE,
     val activityLevel: ActivityLevel = ActivityLevel.SOMEWHAT_ACTIVE,
     val selectedMascot: Mascot = Mascot.SLOTH,
@@ -93,17 +113,62 @@ data class SteppyUiState(
     val currentStreak: Int = 0,
     /** Hearts: a new user has none; 1 is earned per 7-day streak (see StreakCalculator). */
     val streakFreezes: Int = 0,
-    val weeklyActiveDays: Int = 0,
+    /** The last day a streak was lost (see StreakState.streakLostOn), or null if it never happened. */
+    val streakLostOn: LocalDate? = null,
     val baseXP: Int = 0,
-    val totalHistoricalSteps: Int = 0,
-    val totalActiveDays: Int = 0,
+    /** The days of this week before today, read from the daily history. */
+    val earlierDaysThisWeek: List<DayProgress> = emptyList(),
+    /** Steps of every day before today in the daily history. */
+    val stepsBeforeToday: Int = 0,
+    /** Days before today with the goal met, from the daily history. */
+    val activeDaysBeforeToday: Int = 0,
     val isManualMode: Boolean = false,
     val remindersEnabled: Boolean = true,
-    val language: String = "English",
     val statusBannerMessage: String? = null,
-    val weeklyBars: List<DayBarUi> = defaultWeeklyBars(goal = 10000, todaySteps = 0),
     val challenges: List<ChallengeUiItem> = catalogueChallenges()
 ) {
+    val dateLabel: String
+        get() = todayDate?.format(DATE_LABEL_FORMAT) ?: ""
+
+    /** Monday to Sunday of this week; days after today are empty. */
+    val weeklyBars: List<DayBarUi>
+        get() = weekBars(todayDate ?: LocalDate.now(), earlierDaysThisWeek, todaySteps, dailyGoal)
+
+    /** Steps walked this week, today included. */
+    val weekSteps: Int
+        get() = weeklyBars.sumOf { it.steps }
+
+    /** Days this week with the goal met, today included. */
+    val weeklyActiveDays: Int
+        get() = weeklyBars.count { it.goalMet }
+
+    /** Steps walked since the user started, today included. */
+    val totalHistoricalSteps: Int
+        get() = stepsBeforeToday + todaySteps
+
+    /** Days with the goal met since the user started, today included. */
+    val totalActiveDays: Int
+        get() = activeDaysBeforeToday + if (isTodayGoalMet) 1 else 0
+
+    /** Nothing walked yet: Today and Progress show their first-day message. */
+    val hasNoStepsYet: Boolean
+        get() = totalHistoricalSteps == 0
+
+    /**
+     * The streak was lost in the last week and no new one has started: Today explains what
+     * happened. It goes away once today's goal is met, or a week after.
+     */
+    val showStreakLost: Boolean
+        get() {
+            val lostOn = streakLostOn ?: return false
+            val today = todayDate ?: return false
+            return currentStreak == 0 && !lostOn.isBefore(today.minusDays(7))
+        }
+
+    /** Roughly how far the user walked today, such as "3.8 km". */
+    val todayDistanceLabel: String
+        get() = Distance.label(todaySteps)
+
     val stepProgressFraction: Float
         get() = if (dailyGoal > 0) (todaySteps.toFloat() / dailyGoal).coerceIn(0f, 1f) else 0f
 
@@ -155,8 +220,7 @@ fun SteppyUiState.withSettings(settings: UserSettings): SteppyUiState = copy(
     activityLevel = settings.activityLevel,
     dailyGoal = settings.dailyGoal,
     isManualMode = settings.isManualMode,
-    remindersEnabled = settings.remindersEnabled,
-    weeklyBars = defaultWeeklyBars(settings.dailyGoal, todaySteps)
+    remindersEnabled = settings.remindersEnabled
 )
 
 /** The part of the state kept in [com.steppy.app.data.repository.SteppyRepository]. */
@@ -193,21 +257,39 @@ fun SteppyUiState.withProgress(progress: ProgressSnapshot): SteppyUiState {
         stepsBeforeNoon = 0,
         currentStreak = progress.streak,
         baseXP = progress.baseXp,
-        totalHistoricalSteps = progress.todaySteps,
-        weeklyBars = defaultWeeklyBars(dailyGoal, progress.todaySteps),
         challenges = challenges
     )
 }
 
-fun defaultWeeklyBars(goal: Int, todaySteps: Int): List<DayBarUi> = listOf(
-    DayBarUi("L", "Monday", 0, goal),
-    DayBarUi("M", "Tuesday", 0, goal),
-    DayBarUi("X", "Wednesday", 0, goal),
-    DayBarUi("J", "Thursday", 0, goal),
-    DayBarUi("V", "Friday", 0, goal),
-    DayBarUi("S", "Saturday", 0, goal),
-    DayBarUi("D", "Sunday", todaySteps, goal, isToday = true)
-)
+/**
+ * Monday to Sunday of the week of [today]. Earlier days come from [earlierDays] (0 steps when
+ * missing), today from [todaySteps], and later days are empty.
+ */
+fun weekBars(
+    today: LocalDate,
+    earlierDays: List<DayProgress>,
+    todaySteps: Int,
+    todayGoal: Int
+): List<DayBarUi> {
+    val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+    val byDate = earlierDays.associateBy { it.date }
+    val bars = ArrayList<DayBarUi>()
+    for (offset in 0L..6L) {
+        val date = monday.plusDays(offset)
+        val shortName = date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)
+        val fullName = date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+        val bar = when {
+            date == today -> DayBarUi(shortName, fullName, todaySteps, todayGoal, isToday = true)
+            date.isAfter(today) -> DayBarUi(shortName, fullName, 0, todayGoal, isFuture = true)
+            else -> {
+                val day = byDate[date]
+                DayBarUi(shortName, fullName, day?.steps ?: 0, day?.goal ?: todayGoal)
+            }
+        }
+        bars.add(bar)
+    }
+    return bars
+}
 
 /**
  * Every catalogue challenge, not active, with progress from [inputs]

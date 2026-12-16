@@ -7,6 +7,7 @@ import com.steppy.app.data.backup.Backup
 import com.steppy.app.data.backup.BackupCodec
 import com.steppy.app.data.backup.BackupReadResult
 import com.steppy.app.data.local.StepSource
+import com.steppy.app.data.local.toDayProgress
 import com.steppy.app.data.repository.DailyHistoryRepository
 import com.steppy.app.data.repository.SteppyRepository
 import com.steppy.app.data.settings.SettingsRepository
@@ -30,8 +31,10 @@ import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.temporal.TemporalAdjusters
 import com.steppy.app.data.transfer.TransferResult
 import com.steppy.app.data.transfer.TransferService
 
@@ -123,21 +126,29 @@ class SteppyViewModel(
      * Reads from the daily history:
      * - the streak and hearts, so a missed day resets the streak (or uses a heart)
      * - today's steps before noon, which the snapshot worker may have saved while the app was closed
+     * - this week's earlier days and the totals, for Today and Progress
      * Then checks the challenges again with them. Queued behind earlier history writes,
      * such as yesterday's final record.
      */
     private fun refreshStreak() {
         val date = _uiState.value.todayDate ?: return
         viewModelScope.launch {
-            val (before, todayRecord) = historyLock.withLock {
-                history.streakBefore(date) to history.getDay(date)
+            val (before, todayRecord, days) = historyLock.withLock {
+                Triple(history.streakBefore(date), history.getDay(date), history.exportAll().days)
             }
             // The day changed meanwhile; the refresh for the new day sets it
             if (_uiState.value.todayDate != date) return@launch
-            if (before == null && todayRecord?.stepsBeforeNoon == null) return@launch
             before?.let { streakBase = StreakBase(date, it) }
+            val earlierDays = days.filter { it.date.isBefore(date) }.map { it.toDayProgress() }
+            val monday = date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
             updateAndPersist { state ->
-                val refreshed = (before?.let { state.withStreak(it, state.todaySteps, state.dailyGoal) } ?: state)
+                val withHistory = state.copy(
+                    earlierDaysThisWeek = earlierDays.filter { !it.date.isBefore(monday) },
+                    stepsBeforeToday = earlierDays.sumOf { it.steps },
+                    activeDaysBeforeToday = earlierDays.count { it.goalMet },
+                    streakLostOn = before?.streakLostOn ?: state.streakLostOn
+                )
+                val refreshed = (before?.let { withHistory.withStreak(it, state.todaySteps, state.dailyGoal) } ?: withHistory)
                     .copy(stepsBeforeNoon = maxOf(state.stepsBeforeNoon, todayRecord?.stepsBeforeNoon ?: 0))
                 val (evaluated, evaluation) = evaluateChallenges(refreshed)
                 evaluated.copy(
@@ -153,7 +164,7 @@ class SteppyViewModel(
             date = state.todayDate ?: today(),
             todaySteps = state.todaySteps,
             streak = state.currentStreak,
-            weekSteps = state.totalHistoricalSteps,
+            weekSteps = state.weekSteps,
             stepsBeforeNoon = state.stepsBeforeNoon
         )
         val evaluation = ChallengeEvaluator.evaluate(
@@ -254,11 +265,15 @@ class SteppyViewModel(
             saveRecord(countedDate, state.todaySteps, state.dailyGoal, stepSource(state))
         }
         updateAndPersist {
+            // The day that ended counts as an earlier day until the history is read again
+            val ended = DayProgress(countedDate, it.todaySteps, it.dailyGoal)
             it.copy(
                 todayDate = now,
                 todaySteps = 0,
                 stepsBeforeNoon = 0,
-                weeklyBars = defaultWeeklyBars(it.dailyGoal, 0),
+                earlierDaysThisWeek = it.earlierDaysThisWeek + ended,
+                stepsBeforeToday = it.stepsBeforeToday + ended.steps,
+                activeDaysBeforeToday = it.activeDaysBeforeToday + if (ended.goalMet) 1 else 0,
                 statusBannerMessage = null
             )
         }
@@ -277,8 +292,7 @@ class SteppyViewModel(
                 username = cleanName,
                 motivation = motivation,
                 activityLevel = activityLevel,
-                dailyGoal = dailyGoal.coerceIn(500, 50000),
-                weeklyBars = defaultWeeklyBars(dailyGoal, state.todaySteps)
+                dailyGoal = dailyGoal.coerceIn(500, 50000)
             )
         }
     }
@@ -308,14 +322,11 @@ class SteppyViewModel(
             val wasGoalMet = state.isTodayGoalMet
             val newSteps = (state.todaySteps + stepsToAdd).coerceAtMost(200000)
             val isNowGoalMet = newSteps >= state.dailyGoal
-            val newWeeklyTotal = state.weeklyBars.filter { !it.isToday }.sumOf { it.steps } + newSteps
             val date = state.todayDate ?: today()
 
             val stepped = state.withStreak(streakBefore(state), newSteps, state.dailyGoal).copy(
                 todaySteps = newSteps,
-                stepsBeforeNoon = stepsBeforeNoonNow(date, newSteps) ?: state.stepsBeforeNoon,
-                totalHistoricalSteps = newWeeklyTotal,
-                weeklyBars = defaultWeeklyBars(state.dailyGoal, newSteps)
+                stepsBeforeNoon = stepsBeforeNoonNow(date, newSteps) ?: state.stepsBeforeNoon
             )
             val (evaluated, evaluation) = evaluateChallenges(stepped)
 
@@ -400,7 +411,6 @@ class SteppyViewModel(
             // A new goal can meet (or un-meet) today's goal, which changes today's streak
             state.withStreak(streakBefore(state), state.todaySteps, validGoal).copy(
                 dailyGoal = validGoal,
-                weeklyBars = defaultWeeklyBars(validGoal, state.todaySteps),
                 statusBannerMessage = "Daily goal updated to $validGoal steps."
             )
         }

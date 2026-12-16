@@ -1,6 +1,5 @@
 package com.steppy.app.ui.screens
 
-import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -10,13 +9,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -27,6 +24,8 @@ import com.steppy.app.ui.components.ManualStepEntryDialog
 import com.steppy.app.ui.components.SteppyTopHeader
 import com.steppy.app.ui.theme.*
 import java.text.NumberFormat
+import java.time.LocalDate
+import java.time.format.TextStyle
 import java.util.Locale
 
 @Composable
@@ -37,7 +36,6 @@ fun TodayScreen(
     sensorSection: @Composable () -> Unit = {},
     showManualEntry: Boolean = true
 ) {
-    val context = LocalContext.current
     var showManualDialog by remember { mutableStateOf(false) }
     val formatter = remember { NumberFormat.getIntegerInstance(Locale.getDefault()) }
 
@@ -80,6 +78,21 @@ fun TodayScreen(
             }
         }
 
+        if (uiState.showStreakLost) {
+            StreakLostCard(
+                lostOn = uiState.streakLostOn,
+                today = uiState.todayDate,
+                dailyGoal = formatter.format(uiState.dailyGoal),
+                mascotEmoji = uiState.selectedMascot.emoji
+            )
+        } else if (uiState.hasNoStepsYet) {
+            FirstDayCard(
+                username = uiState.username,
+                dailyGoal = formatter.format(uiState.dailyGoal),
+                mascotEmoji = uiState.selectedMascot.emoji
+            )
+        }
+
         val percentInt = (uiState.stepProgressFraction * 100).toInt()
         Card(
             shape = RoundedCornerShape(20.dp),
@@ -87,7 +100,7 @@ fun TodayScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .semantics(mergeDescendants = true) {
-                    contentDescription = "Today's steps: ${uiState.todaySteps} of ${uiState.dailyGoal} steps, $percentInt percent completed. ${uiState.stepsRemaining} steps remaining."
+                    contentDescription = "Today's steps: ${uiState.todaySteps} of ${uiState.dailyGoal} steps, $percentInt percent completed. ${uiState.stepsRemaining} steps remaining. About ${uiState.todayDistanceLabel.replace("km", "kilometres")} walked."
                 }
         ) {
             Column(modifier = Modifier.padding(20.dp)) {
@@ -138,7 +151,7 @@ fun TodayScreen(
                     color = SteppyDarkNavy
                 )
                 Text(
-                    text = "of ${formatter.format(uiState.dailyGoal)} steps",
+                    text = "of ${formatter.format(uiState.dailyGoal)} steps · ≈ ${uiState.todayDistanceLabel}",
                     fontSize = 16.sp,
                     color = SteppyTextGray
                 )
@@ -214,7 +227,11 @@ fun TodayScreen(
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Keep it up! (${uiState.streakFreezes} freeze)",
+                        text = when {
+                            uiState.currentStreak == 0 -> "Start one today"
+                            uiState.streakFreezes == 1 -> "Keep it up! 1 streak freeze"
+                            else -> "Keep it up! ${uiState.streakFreezes} streak freezes"
+                        },
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = SteppyOrange
@@ -265,7 +282,7 @@ fun TodayScreen(
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Keep it up!",
+                        text = if (uiState.weeklyActiveDays == 0) "Meet your goal today" else "Keep it up!",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = SteppyTealDark
@@ -334,7 +351,7 @@ fun TodayScreen(
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
-                    text = "Next reward unlocked at Level ${uiState.level + 1}",
+                    text = "Earn XP by reaching your goal and completing challenges",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     color = SteppyTealDark
@@ -342,44 +359,91 @@ fun TodayScreen(
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            if (showManualEntry){
-                OutlinedButton(
-                    onClick = { showManualDialog = true },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .defaultMinSize(minHeight = 50.dp)
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Log steps", fontWeight = FontWeight.Bold)
-                }
-
-            }
-
-
-            Button(
-                onClick = {
-                    val shareText = "I've walked ${formatter.format(uiState.todaySteps)} steps today on Steppy and reached a ${uiState.currentStreak}-day streak! (Level ${uiState.level})"
-                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_TEXT, shareText)
-                    }
-                    context.startActivity(Intent.createChooser(sendIntent, "Share your streak"))
-                },
+        if (showManualEntry) {
+            OutlinedButton(
+                onClick = { showManualDialog = true },
                 shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = SteppyDarkNavy),
                 modifier = Modifier
-                    .weight(1f)
+                    .fillMaxWidth()
                     .defaultMinSize(minHeight = 50.dp)
             ) {
-                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Share streak", fontWeight = FontWeight.Bold)
+                Text("Log steps", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+/** Shown after a missed day ended the streak, until a new streak starts (or for a week). */
+@Composable
+private fun StreakLostCard(
+    lostOn: LocalDate?,
+    today: LocalDate?,
+    dailyGoal: String,
+    mascotEmoji: String
+) {
+    val whenLost = when {
+        lostOn == null || today == null -> "recently"
+        lostOn == today.minusDays(1) -> "yesterday"
+        else -> "on " + lostOn.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+    }
+    InfoCard(
+        emoji = mascotEmoji,
+        title = "Your streak ended",
+        message = "You didn't reach your goal $whenLost and had no streak freezes left. " +
+            "Walk $dailyGoal steps today to start a new streak.",
+        background = SteppyOrangeLight
+    )
+}
+
+/** Shown to a new user until the first steps are counted. */
+@Composable
+private fun FirstDayCard(username: String, dailyGoal: String, mascotEmoji: String) {
+    InfoCard(
+        emoji = mascotEmoji,
+        title = "Welcome, $username!",
+        message = "No steps yet. Your steps show up here as you walk. " +
+            "Reach $dailyGoal steps today to start your streak.",
+        background = SteppyMintLight
+    )
+}
+
+@Composable
+private fun InfoCard(
+    emoji: String,
+    title: String,
+    message: String,
+    background: androidx.compose.ui.graphics.Color
+) {
+    Surface(
+        color = background,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {
+                contentDescription = "$title. $message"
+            }
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(16.dp)
+        ) {
+            Text(text = emoji, fontSize = 32.sp)
+            Spacer(modifier = Modifier.width(12.dp))
+            Column {
+                Text(
+                    text = title,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = SteppyDarkNavy
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = message,
+                    fontSize = 14.sp,
+                    color = SteppyDarkNavy
+                )
             }
         }
     }
