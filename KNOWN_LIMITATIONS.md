@@ -1,0 +1,12 @@
+# Known limitations — Steppy
+
+This document lists the known functional, technical, and scope limitations of the final **Steppy** build.
+
+1. **Step-based tracking only (mobility inclusivity):** Steppy measures physical activity exclusively through walking steps (`TYPE_STEP_COUNTER` or manual step entries). Wheelchair users and non-walking activities (such as cycling or swimming) are not supported in this version (noted in `PROJECT_PLAN.md`).
+2. **English-only interface:** All UI strings, onboarding prompts, and challenge descriptions are currently in English with no localization support, which required live translation during usability testing with a non-English speaker (`USABILITY_SESSIONS.md`, finding F2).
+3. **Background execution subject to OEM battery policies:** To preserve battery life and avoid a persistent foreground notification, Steppy relies on foreground sensor listeners and periodic `WorkManager` jobs (`StepSnapshotWorker`, `DailyReminderWorker`). Aggressive vendor battery optimizations can delay background snapshots or the 7:00 pm daily reminder.
+4. **Connectivity requirement and 24-hour expiry for cloud features:** Core tracking, streaks, and challenges work fully offline, but both the QR device transfer (`FirestoreTransferService`, valid for 24 hours) and optional account cloud backup (`CloudBackupService`) require an active internet connection at the time of transfer or sync.
+5. **Approximate distance calculation:** Distance estimates (`Distance.kt`) use a fixed `0.75 m` stride length multiplied by step count rather than user height or GPS tracking. This keeps the app simple, private, and battery-friendly, but provides an approximation rather than exact route distance.
+6. **No client-side encryption on temporary QR transfers:** Per course scope (`AI_USE.md`), temporary Firestore transfer documents (`transfers/{id}`) rely on unguessable 192-bit `SecureRandom` IDs, disabled collection listing, 24-hour expiry, and immediate deletion upon download rather than end-to-end payload encryption.
+7. **Hardware sensor availability and short-term evaluation:** On emulators or budget devices without a `TYPE_STEP_COUNTER` sensor, automatic step detection is unavailable and users must log steps manually (`+ Log steps`). Multi-day mechanics (long streaks and streak-freeze recovery) were verified through unit tests and simulated day rollovers rather than multi-week longitudinal testing.
+
